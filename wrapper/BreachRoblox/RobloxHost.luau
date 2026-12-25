@@ -183,7 +183,7 @@ function Host:event(ev)
 		elseif ev.Kind == "GuardFired" then
 			self:tracer(ev.Bot, ev.Player, ev.Hit)
 		elseif ev.Kind == "PhaseChanged" then
-			self:combatPhaseChanged(ev.Phase, ev.Prev)
+			self:combatPhaseChanged(ev.Phase, ev.Prev, ev.Why)
 		elseif ev.Kind == "BotHit" then
 			self:updateBotHealth(ev.Bot)
 		elseif ev.Kind == "BotDied" then
@@ -276,146 +276,115 @@ local function cframeOf(props)
 	return CFrame.new(p.X, p.Y, p.Z) * CFrame.fromEulerAnglesXYZ(e.X, e.Y, e.Z)
 end
 
--- Builds the geometry of a mission (a BreachMission) as Parts. Yields (task.wait) every 250 parts. Returns the number of parts made.
-function Host:renderMap(mission, options)
+local function material(part, name)
+	local ok, m = pcall(function() return Enum.Material[name] end)
+	if ok and m then part.Material = m end
+end
+
+local CLASSES = { Wedge = "WedgePart", CornerWedge = "CornerWedgePart" }
+
+-- Draws BreachScene's parts, grouped by layer. ConditionalGeometry is left out (nothing evaluates its conditions yet) unless
+-- options.ShowConditional. Yields every 250 parts. Returns how many parts were made.
+function Host:renderScene(scene, options)
 	options = options or {}
-	local count = 0
-	local function makePart(node, group, barrier)
-		local props = node.Props or {}
-		local cf, size = cframeOf(props), props.Size
-		if not cf or not size then return end
-		local part = Instance.new(node.ClassName)
-		part.Name = node.Name
-		part.Anchored = true
-		part.Size = Vector3.new(size.X, size.Y, size.Z)
-		part.CFrame = cf
-		part.TopSurface = Enum.SurfaceType.Smooth
-		part.BottomSurface = Enum.SurfaceType.Smooth
-		if barrier then
-			part.Color = Color3.fromRGB(200, 40, 40)
-			part.Transparency = options.ShowBarriers and 0.8 or 1
-			part.CanQuery = false
-		else
-			if props.Color then part.Color = Color3.new(props.Color.R or 0, props.Color.G or 0, props.Color.B or 0) end
-			local okM, mat = pcall(function() return Enum.Material[props.Material] end)
-			if okM and mat then part.Material = mat end
-			if node.ClassName == "Part" and props.Shape and props.Shape ~= "Block" then
-				pcall(function() part.Shape = Enum.PartType[props.Shape] end)
+	local groups, count = {}, 0
+	for _, p in ipairs(scene.Parts) do
+		if p.Layer ~= "ConditionalGeometry" or options.ShowConditional then
+			local group = groups[p.Layer]
+			if not group then
+				group = Instance.new("Folder")
+				group.Name = p.Layer
+				group.Parent = self.MapFolder
+				groups[p.Layer] = group
 			end
-			part.Transparency = props.Transparency or 0
-			if props.CanCollide == false then part.CanCollide = false end
-		end
-		part.Parent = group
-		count += 1
-		if count % 250 == 0 then task.wait() end
-	end
-	local function walk(node, group, barrier)
-		if node.ClassName == "Part" or node.ClassName == "WedgePart" then
-			makePart(node, group, barrier)
-		end
-		for _, child in ipairs(node.Children or {}) do walk(child, group, barrier) end
-	end
-	for _, folderName in ipairs(options.Folders or { "Geometry", "Barrier" }) do
-		local folder = mission:folder(folderName)
-		if folder then
-			local group = Instance.new("Folder")
-			group.Name = folderName
-			group.Parent = self.MapFolder
-			walk(folder, group, folderName == "Barrier")
-		end
-	end
-	if options.ShowNodes then
-		local debug = Instance.new("Folder")
-		debug.Name = "Debug"
-		debug.Parent = self.Root
-		local nodes = mission:folder("Nodes")
-		local function mark(node)
-			local cf = node.Props and cframeOf(node.Props)
-			if cf then
-				local dot = Instance.new("Part")
-				dot.Shape = Enum.PartType.Ball
-				dot.Size = Vector3.new(1, 1, 1)
-				dot.Anchored = true
-				dot.CanCollide = false
-				dot.CanQuery = false
-				dot.Material = Enum.Material.Neon
-				dot.Color = Color3.fromRGB(0, 255, 120)
-				dot.CFrame = cf
-				dot.Name = node.Name
-				dot.Parent = debug
+			local part = Instance.new(CLASSES[p.Shape] or "Part")
+			part.Name = p.Name or "Part"
+			part.Anchored = true
+			if p.Shape == "Ball" or p.Shape == "Cylinder" then part.Shape = Enum.PartType[p.Shape] end
+			part.Size = Vector3.new(math.max(p.Size[1], 0.05), math.max(p.Size[2], 0.05), math.max(p.Size[3], 0.05))
+			part.CFrame = CFrame.new(table.unpack(p.CF))
+			part.Color = Color3.new(p.Color[1], p.Color[2], p.Color[3])
+			material(part, p.Material)
+			part.Transparency = p.Transparency
+			part.CanCollide = p.Collide
+			if p.Layer == "Barrier" then
+				part.Color = Color3.fromRGB(200, 40, 40)
+				part.Transparency = options.ShowBarriers and 0.8 or 1
+				part.CanQuery = false
 			end
-			for _, child in ipairs(node.Children or {}) do mark(child) end
+			if p.Mesh then
+				local mesh = Instance.new("SpecialMesh")
+				mesh.MeshType = Enum.MeshType.FileMesh
+				mesh.MeshId, mesh.TextureId = p.Mesh.MeshId, p.Mesh.TextureId
+				mesh.Scale = part.Size
+				part.Size = Vector3.new(0.05, 0.05, 0.05)
+				mesh.Parent = part
+			end
+			part.Parent = group
+			count += 1
+			if count % 250 == 0 then task.wait() end
 		end
-		if nodes then mark(nodes) end
 	end
 	return count
 end
 
--- Places prop and door models from the prop library (a Folder of Models, each with a `Base` part) at the given placements (see Core.propPlacements).
--- Everything is anchored. Doors are shown closed; they do not open yet. Yields every 50 props. Returns how many models were placed.
-function Host:renderProps(placements, library)
+-- Clones real models from the prop library onto scene.Props (each transform is where the model's Base goes). Doors are drawn
+-- closed. Returns how many models were placed and a name -> count table of placeholders the library has no model for.
+function Host:renderModels(scene, library)
 	local group = Instance.new("Folder")
 	group.Name = "Props"
 	group.Parent = self.MapFolder
-	local placed = 0
-	for i, p in ipairs(placements) do
-		local template = library:FindFirstChild(p.Name)
+	local placed, missing = 0, {}
+	for i, prop in ipairs(scene.Props) do
+		local template = not prop.Custom and library:FindFirstChild(prop.Model)
 		if template then
-			local target = CFrame.new(p.X, p.Y, p.Z) * CFrame.fromEulerAnglesXYZ(p.Rx, p.Ry, p.Rz)
-			for leaf = 1, p.Leaves do
+			for _, t in ipairs(prop.Transforms) do
 				local clone = template:Clone()
-				local base = clone:FindFirstChild("Base")
-				local offset = base and base:IsA("BasePart") and base.CFrame:ToObjectSpace(clone:GetPivot()) or CFrame.identity
-				local cf = target
-				if p.Leaves == 2 then
-					local dx = p.SizeX / 4
-					if leaf == 1 then
-						cf = target * CFrame.new(-dx, 0, 0)
-					else
-						cf = target * CFrame.new(dx, 0, 0) * CFrame.Angles(0, math.pi, 0)
-					end
-				end
-				clone:PivotTo(cf * offset)
+				local base = clone:FindFirstChild("Base", true)
+				local offset = base and base.CFrame:ToObjectSpace(clone:GetPivot()) or CFrame.identity
+				clone:PivotTo(CFrame.new(table.unpack(t)) * offset)
+				if base and #prop.Transforms > 1 then base:Destroy() end
 				for _, d in ipairs(clone:GetDescendants()) do
-					if d:IsA("BasePart") then d.Anchored = true end
+					if d:IsA("BasePart") then
+						d.Anchored = true
+						local tint = prop.Tint[d.Name]
+						if tint then
+							if tint.Color then d.Color = Color3.new(tint.Color[1], tint.Color[2], tint.Color[3]) end
+							if tint.Material then material(d, tint.Material) end
+						end
+					end
 				end
 				clone.Parent = group
 				placed += 1
 			end
+		elseif not prop.Custom then
+			missing[prop.Model] = (missing[prop.Model] or 0) + 1
 		end
 		if i % 50 == 0 then task.wait() end
 	end
-	return placed
+	return placed, missing
 end
 
--- Draws the scalable props (Core.ScalableProps: windows, garage doors, ladders, pipes, vents, planters, bushes) as one anchored Part each, the size of
--- its placeholder. `styles` is Core.ScalableProps. Needs no prop library. Yields every 100 parts. Returns how many parts were made.
-function Host:renderScalables(list, styles)
-	local group = Instance.new("Folder")
-	group.Name = "ScalableProps"
-	group.Parent = self.MapFolder
-	local made = 0
-	for i, p in ipairs(list) do
-		local style = styles[p.Name]
-		if style then
-			local part = Instance.new("Part")
-			part.Name = p.Name
-			part.Anchored = true
-			part.Size = Vector3.new(math.max(p.SizeX, 0.05), math.max(p.SizeY, 0.05), math.max(p.SizeZ, 0.05))
-			part.CFrame = CFrame.new(p.X, p.Y, p.Z) * CFrame.fromEulerAnglesXYZ(p.Rx, p.Ry, p.Rz)
-			part.Color = Color3.new(style.Color[1], style.Color[2], style.Color[3])
-			local okM, mat = pcall(function() return Enum.Material[style.Material] end)
-			if okM and mat then part.Material = mat end
-			part.Transparency = style.Transparency or 0
-			part.CanCollide = style.Collide ~= false
-			part.TopSurface = Enum.SurfaceType.Smooth
-			part.BottomSurface = Enum.SurfaceType.Smooth
-			part.Parent = group
-			made += 1
+-- Debug: the Nodes folder as small green balls (option ShowNodes).
+function Host:renderNodes(mission)
+	local debug = Instance.new("Folder")
+	debug.Name = "Debug"
+	debug.Parent = self.Root
+	local function mark(node)
+		local cf = node.Props and cframeOf(node.Props)
+		if cf then
+			local dot = Instance.new("Part")
+			dot.Shape = Enum.PartType.Ball
+			dot.Size = Vector3.new(1, 1, 1)
+			dot.Anchored, dot.CanCollide, dot.CanQuery = true, false, false
+			dot.Material = Enum.Material.Neon
+			dot.Color = Color3.fromRGB(0, 255, 120)
+			dot.CFrame, dot.Name, dot.Parent = cf, node.Name, debug
 		end
-		if i % 100 == 0 then task.wait() end
+		for _, child in ipairs(node.Children or {}) do mark(child) end
 	end
-	return made
+	local nodes = mission:folder("Nodes")
+	if nodes then mark(nodes) end
 end
 
 -- Applies a mission's `LightingSettings` (MissionSetup) from the prop library's lighting presets: a Folder per preset whose attributes are
@@ -463,10 +432,10 @@ end
 
 ---------------------------------------------------------------------------------------------------------- M9: combat
 -- The combat phase (BreachCombat): Calm | Searching | Attacking, on the Workspace so client scripts can read it.
-function Host:combatPhaseChanged(phase, prev)
+function Host:combatPhaseChanged(phase, prev, why)
 	workspace:SetAttribute("BreachCombatPhase", phase)
 	if prev then
-		print(("[Breach] combat phase %s -> %s (%s)"):format(tostring(prev), tostring(phase), tostring(ev and ev.Why or "")))
+		print(("[Breach] combat phase %s -> %s (%s)"):format(tostring(prev), tostring(phase), tostring(why or "")))
 	end
 end
 

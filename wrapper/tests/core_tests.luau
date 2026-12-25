@@ -213,59 +213,6 @@ return function(check)
 		check("load: a failing apply is reported too", sA and infoA.LayoutError and infoA.LayoutError:find("^apply: ") ~= nil, infoA.LayoutError)
 	end
 
-	-------------------------------------------------------------------------------- props and doors
-	do
-		local function propPart(name, x, y, z, ey, sx, sy, sz, attrs, children)
-			return { ClassName = "Part", Name = name, Path = "M/Props/" .. name, Attrs = attrs or {}, Children = children or {},
-				Props = { CFrame = { Position = { X = x, Y = y, Z = z }, EulerXYZ = { X = 0, Y = ey, Z = 0 } }, Size = { X = sx, Y = sy, Z = sz } } }
-		end
-		local folder = { Name = "Props", ClassName = "Folder", Children = {
-			propPart("SlidingBlastDoor", 1, 2, 3, 1.57, 10.4, 7.4, 0.9),
-			propPart("DoorMetal", 10, 0, 0, 3.14, 10, 7, 0.6, { DoubleDoor = true }),
-			propPart("DoorWood", 20, 0, 0, 0, 5, 7, 1, { DoubleDoor = false }),
-			propPart("ItemSpawn", 0, 0, 0, 0, 1, 1, 1),
-			propPart("ItemSpawn", 5, 0, 0, 0, 1, 1, 1),
-			{ ClassName = "Folder", Name = "Group", Children = {
-				propPart("Table", 30, 0, 0, 0, 4, 3, 2, nil, { propPart("Chair", 31, 0, 0, 0, 1, 1, 1) }),
-			} },
-			{ ClassName = "Model", Name = "Table", Children = {}, Props = {} },
-			{ ClassName = "Part", Name = "NoCFrame", Children = {}, Props = { Size = { X = 1, Y = 1, Z = 1 } } },
-		} }
-		local mission = { folder = function(_, name) if name == "Props" then return folder end end }
-		local lib = { SlidingBlastDoor = true, DoorMetal = true, DoorWood = true, Table = true, Chair = true }
-		local placements, skipped, total = Core.propPlacements(mission, function(n) return lib[n] == true end)
-		check("props: placeholders in the library are placed, others are counted", #placements == 5 and skipped.ItemSpawn == 2 and total == 7, #placements .. "/" .. tostring(total))
-		check("props: nested folders and parts inside parts are found, in order", placements[4].Name == "Table" and placements[5].Name == "Chair")
-		check("props: position, euler angles and size carry over", placements[1].X == 1 and placements[1].Y == 2 and placements[1].Z == 3 and placements[1].Ry == 1.57 and placements[1].SizeX == 10.4 and placements[1].SizeZ == 0.9)
-		check("props: a DoubleDoor is two leaves, everything else one", placements[2].Leaves == 2 and placements[1].Leaves == 1 and placements[3].Leaves == 1)
-		check("props: a Model or a part without a CFrame is not a placeholder", total == 7)
-		local none, sk, tot = Core.propPlacements({ folder = function() return nil end }, function() return true end)
-		check("props: no Props folder gives nothing", #none == 0 and next(sk) == nil and tot == 0)
-		local n2 = Core.propPlacements(nil, function() return true end)
-		check("props: no mission gives nothing", #n2 == 0)
-		local noLib = Core.propPlacements(mission, function() return false end)
-		check("props: an empty library places nothing", #noLib == 0)
-
-		-- scalable props: no library model, drawn as plain parts
-		local function sp(name, x, attrs) return { ClassName = "Part", Name = name, Path = "P/" .. name, Attrs = attrs or {}, Children = {}, Props = { CFrame = { Position = { X = x, Y = 1, Z = 2 }, EulerXYZ = { X = 0, Y = 0.5, Z = 0 } }, Size = { X = 6, Y = 4, Z = 0.5 } } } end
-		local sfolder = { ClassName = "Folder", Name = "Props", Children = { sp("GarageDoor", 1), sp("Window", 2), sp("ItemSpawn", 3), sp("DoorMetal", 4), sp("Ladder", 5, { DoubleDoor = true }) } }
-		local smission = { folder = function(_, n) if n == "Props" then return sfolder end end }
-		local pl, sk, tot, sc = Core.propPlacements(smission, function(n) return n == "DoorMetal" end)
-		check("scalable: no library model: GarageDoor, Window and Ladder come back as scalables, in order", #sc == 3 and sc[1].Name == "GarageDoor" and sc[2].Name == "Window" and sc[3].Name == "Ladder")
-		check("scalable: they keep position, rotation and size", sc[1].X == 1 and sc[1].Y == 1 and sc[1].Z == 2 and sc[1].Ry == 0.5 and sc[1].SizeX == 6 and sc[1].SizeZ == 0.5)
-		check("scalable: they are one part each, whatever DoubleDoor says", sc[3].Leaves == 1)
-		check("scalable: they are not counted as skipped; unknown kinds still are", sk.GarageDoor == nil and sk.Window == nil and sk.ItemSpawn == 1 and tot == 5)
-		check("scalable: modelled placeholders are unchanged", #pl == 1 and pl[1].Name == "DoorMetal")
-		local pl2, _, _, sc2 = Core.propPlacements(smission, function(n) return n == "Window" or n == "DoorMetal" end)
-		check("scalable: a library model wins over the plain part", #pl2 == 2 and #sc2 == 2 and pl2[1].Name == "Window")
-		local want = { "GarageDoor", "Window", "Ladder", "ClimbablePipe", "DecorativePipe", "DecorativeVent", "ScalablePlanter", "ScalableWallPlanter", "ThinBush" }
-		local allStyled = true
-		for _, name in ipairs(want) do
-			local st = Core.ScalableProps[name]
-			if not (st and type(st.Color) == "table" and #st.Color == 3 and type(st.Material) == "string") then allStyled = false end
-		end
-		check("scalable: the nine HANDOFF kinds all have a style (colour, material)", allStyled)
-	end
 
 	-------------------------------------------------------------------------------- players: stance, armed and weapon reach the engine
 	do

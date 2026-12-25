@@ -39,6 +39,8 @@ local M = {
 	Bots = require("../../breach-codec/BreachBots"),
 	Props = require("../../breach-codec/BreachProps"),
 	Sight = require("../../breach-codec/BreachSight"),
+	Scene = require("../../breach-codec/BreachScene"),
+	Hacking = require("../../breach-codec/BreachHacking"),
 	Shuffle = require("../../breach-codec/BreachShuffle"),
 	Trespass = require("../../breach-codec/BreachTrespass"),
 	Alert = require("../../breach-codec/BreachAlert"),
@@ -154,44 +156,32 @@ function Adapter.start(Breach, options)
 
 	if options.RenderMap ~= false then
 		task.spawn(function()
-			local ok, n = pcall(host.renderMap, host, info.Mission, options)
-			print(ok and ("[Breach] map rendered: %d parts"):format(n) or ("[Breach] map render failed: " .. tostring(n)))
+			local library
 			if options.RenderProps ~= false then
-				local library = options.PropsLibrary
+				library = options.PropsLibrary
 				if not library then
 					local assets = ReplicatedStorage:FindFirstChild("Assets")
 					library = assets and assets:FindFirstChild("Props")
 				end
-				local hasModel = function(name) return library ~= nil and library:FindFirstChild(name) ~= nil end
 				if not library then
-					print("[Breach] no prop library: doors and most props are not drawn. Insert Props.rbxm and move its Assets folder under ReplicatedStorage (see wrapper/BreachRoblox/Init.luau)")
-				end
-				local placements, skipped, _, scalables = Core.propPlacements(info.Mission, hasModel)
-				local okS, made = pcall(host.renderScalables, host, scalables, Core.ScalableProps)
-				print(okS and ("[Breach] scalable props drawn as plain parts: %d (windows, garage doors, ladders, pipes, vents, planters, bushes)"):format(made)
-					or ("[Breach] scalable props failed: " .. tostring(made)))
-				if library then
-					local okP, placed = pcall(host.renderProps, host, placements, library)
-					local skippedKinds, skippedCount = 0, 0
-					for _, count in pairs(skipped) do
-						skippedKinds += 1
-						skippedCount += count
-					end
-					print(okP and ("[Breach] props placed: %d models from %d placeholders (%d placeholders of %d kinds not in the library, not drawn)"):format(placed, #placements, skippedCount, skippedKinds)
-						or ("[Breach] prop render failed: " .. tostring(placed)))
-					-- which kinds, so it is clear what is missing (many are logic markers that are not meant to be seen)
-					local kinds = {}
-					for name, count in pairs(skipped) do
-						kinds[#kinds + 1] = { name = name, count = count }
-					end
-					table.sort(kinds, function(a, b) if a.count ~= b.count then return a.count > b.count end return a.name < b.name end)
-					local parts = {}
-					for i = 1, math.min(#kinds, 40) do
-						parts[#parts + 1] = kinds[i].name .. "=" .. kinds[i].count
-					end
-					if #parts > 0 then print("[Breach] not drawn: " .. table.concat(parts, ", ")) end
+					print("[Breach] no prop library: only generated props are drawn. Insert Props.rbxm and move its Assets folder under ReplicatedStorage (see wrapper/BreachRoblox/Init.luau)")
 				end
 			end
+			-- the engine decides what the map looks like (BreachScene); the host only draws it
+			local ok, err = pcall(function()
+				local scene = M.Scene.build(info.Mission, { colors = info.Setup and info.Setup.Colors })
+				if options.ShowNodes then host:renderNodes(info.Mission) end
+				print(("[Breach] map rendered: %d parts"):format(host:renderScene(scene, options)))
+				if library then
+					local placed, missing = host:renderModels(scene, library)
+					print(("[Breach] props placed: %d models"):format(placed))
+					local kinds = {}
+					for name, count in pairs(missing) do kinds[#kinds + 1] = name .. "=" .. count end
+					table.sort(kinds)
+					if #kinds > 0 then print("[Breach] not drawn: " .. table.concat(kinds, ", ")) end
+				end
+			end)
+			if not ok then print("[Breach] map render failed: " .. tostring(err)) end
 		end)
 	end
 
