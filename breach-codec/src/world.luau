@@ -432,12 +432,14 @@ function World.build(mission, opts)
 	-- for maps whose nodes were placed by hand, e.g. the Peacemaker): the nearest node of the cell on each side within
 	-- `doorNearestRange`, only if the two sides are in different cells and not yet connected.
 	local doorEdgesExact, doorEdgesNear, doorsSeen = 0, 0, 0
+	local linkNodeEdges = 0
 	if opts.doorEdges ~= false and mission.folder then
 		local props = mission:folder("Props")
 		local tol = opts.doorTolerance or 0.5
 		local range = opts.doorNearestRange or 7
 		local function isDoor(name)
-			return name == "GarageDoor" or name:match("^Door%u") ~= nil or name == "Door" or name:match("%uDoor$") ~= nil
+			-- the Meadow Map tool takes every prop whose name contains "Door" [R]
+			return name:find("Door", 1, true) ~= nil
 		end
 		local function connected(a, b)
 			for _, e in ipairs(nav.edges[a]) do
@@ -494,7 +496,118 @@ function World.build(mission, opts)
 		if props then
 			visit(props)
 		end
+		-- The tool also places a node pair on every `Path` link: link.CFrame * (0, +0.5, +-4.5) [R]
+		local cellsFolder = mission:folder("Cells")
+		for _, folder in ipairs(cellsFolder and cellsFolder.Children or {}) do
+			if folder.Name == "Links" then
+				for _, link in ipairs(folder.Children) do
+					local cf = link.Props and link.Props.CFrame
+					if cf and link.Attrs and link.Attrs.Path then
+						local pos, e = cf.Position, cf.EulerXYZ or { X = 0, Y = 0, Z = 0 }
+						local ox, oy, oz = Geometry.rotate(e, 0, 0.5, 4.5)
+						local a = nodeNear(pos.X + ox, pos.Y + oy, pos.Z + oz, tol)
+						ox, oy, oz = Geometry.rotate(e, 0, 0.5, -4.5)
+						local b = nodeNear(pos.X + ox, pos.Y + oy, pos.Z + oz, tol)
+						if a and b and a ~= b and not connected(a, b) then
+							addEdge(a, b, "link-nodes")
+							linkNodeEdges = linkNodeEdges + 1
+						end
+					end
+				end
+			end
+		end
 	end
+	-- Last tier: a door or Path link whose two sides are still in DIFFERENT pieces of the graph (hand-placed nodes, same cell
+	-- on both sides) joins the nearest node on each side of its plane, within `doorNearestRange` [P].
+	local healed = 0
+	if opts.doorNearest ~= false and mission.folder then
+		local root = {}
+		local function find(i)
+			while root[i] and root[i] ~= i do
+				root[i] = root[root[i]] or root[i]
+				i = root[i]
+			end
+			return i
+		end
+		local function union(i, j)
+			local a, b = find(i), find(j)
+			if a ~= b then root[a] = b end
+		end
+		for i, list in ipairs(nav.edges) do
+			for _, e in ipairs(list) do union(i, e.to) end
+		end
+		local openings = {}
+		local function gather(node)
+			for _, ch in ipairs(node.Children or {}) do
+				local cf = ch.Props and ch.Props.CFrame
+				if type(cf) == "table" and ((ch.ClassName == "Part" and string.find(ch.Name, "Door", 1, true)) or (ch.Attrs and ch.Attrs.Path == true and ch.Name == "Link")) then
+					openings[#openings + 1] = cf
+				end
+				gather(ch)
+			end
+		end
+		for _, name in ipairs({ "Props", "Cells" }) do
+			local f = mission:folder(name)
+			if f then gather(f) end
+		end
+		local range = opts.doorNearestRange or 7
+		for _, cf in ipairs(openings) do
+			local pos, e = cf.Position, cf.EulerXYZ or { X = 0, Y = 0, Z = 0 }
+			local best, dist2 = {}, {}
+			for _, n in ipairs(nav.nodes) do
+				local lx, ly, lz = Geometry.unrotate(e, n.X - pos.X, n.Y - pos.Y, n.Z - pos.Z)
+				local d = math.sqrt(lx * lx + lz * lz)
+				local side = lz < 0 and 1 or 2
+				if d <= range and math.abs(ly) <= 5 and math.abs(lx) <= 4 and (dist2[side] == nil or d < dist2[side]) then
+					best[side], dist2[side] = n.id, d
+				end
+			end
+			if best[1] and best[2] and find(best[1]) ~= find(best[2]) then
+				addEdge(best[1], best[2], "door-heal")
+				union(best[1], best[2])
+				healed = healed + 1
+			end
+		end
+	end
+
+	-- Door access: mark every edge that goes through a door's opening with the door and the side it is entered from.
+	-- Side 1 is the door's front (local -Z) and uses PathReq1; side 2 is the back and uses PathReq2 [R: Door Access plugin].
+	local doorList = {}
+	local function collectDoors(node)
+		for _, ch in ipairs(node.Children or {}) do
+			local cf = ch.Props and ch.Props.CFrame
+			if ch.ClassName == "Part" and string.find(ch.Name, "Door", 1, true) and type(cf) == "table" and ch.Props.Size then
+				doorList[#doorList + 1] = { Path = ch.Path, Name = ch.Name, Attrs = ch.Attrs or {}, Pos = cf.Position,
+					Euler = cf.EulerXYZ or { X = 0, Y = 0, Z = 0 }, Size = ch.Props.Size }
+			end
+			collectDoors(ch)
+		end
+	end
+	local propsFolder = mission.folder and mission:folder("Props")
+	if propsFolder then collectDoors(propsFolder) end
+	local gated = 0
+	if #doorList > 0 then
+		for a, list in ipairs(nav.edges) do
+			local na = nav.nodes[a]
+			for _, e in ipairs(list) do
+				local nb = nav.nodes[e.to]
+				for _, d in ipairs(doorList) do
+					local ax, ay, az = Geometry.unrotate(d.Euler, na.X - d.Pos.X, na.Y - d.Pos.Y, na.Z - d.Pos.Z)
+					local bx, by, bz = Geometry.unrotate(d.Euler, nb.X - d.Pos.X, nb.Y - d.Pos.Y, nb.Z - d.Pos.Z)
+					if az * bz < 0 then
+						local t = az / (az - bz)
+						local x, y = ax + (bx - ax) * t, ay + (by - ay) * t
+						if math.abs(x) <= d.Size.X / 2 + 0.5 and math.abs(y) <= d.Size.Y / 2 + 1 then
+							e.doors = e.doors or {}
+							e.doors[#e.doors + 1] = { door = d, side = az < 0 and 1 or 2 }
+							gated = gated + 1
+						end
+					end
+				end
+			end
+		end
+	end
+	self.Doors = doorList
 	self._nav = nav
 
 	-- diagnostics
@@ -509,6 +622,9 @@ function World.build(mission, opts)
 		navEdgesInter = inter,
 		navOneWayEdges = oneWayEdges,
 		doorsSeen = doorsSeen,
+		navEdgesThroughDoors = gated,
+		navEdgesLinkNodes = linkNodeEdges,
+		navEdgesHealed = healed,
 		navEdgesDoorExact = doorEdgesExact,
 		navEdgesDoorNear = doorEdgesNear,
 		navSuspectCells = #suspect,
@@ -688,7 +804,26 @@ local function nearestNav(self, p, cell)
 end
 
 -- A* over the navigation graph. from/to: {X,Y,Z} (or x,y,z via tables). Returns { points = {...}, length = n } or nil.
-function W:findPath(from, to)
+--- May a bot walk through `door` from `side` (1 or 2)? who = { items = {name = true}, combat, recovering, open, unlocked, broken }.
+function World.doorAllows(door, side, who)
+	local a = door.Attrs
+	local req = a["PathReq" .. side]
+	local tokens = {}
+	for t in string.gmatch(type(req) == "string" and req or "", "%a+") do tokens[t] = true end
+	if tokens.Never then return false end
+	local function bit(mask) return type(mask) == "number" and mask % (side * 2) >= side end
+	if who.recovering and bit(a.PathRecover) then return true end
+	if (who.open and bit(a.PathIgnoreOpen)) or (who.unlocked and bit(a.PathIgnoreUnlocked)) or (who.broken and bit(a.PathIgnoreBroken)) then return true end
+	tokens.NoRecover = nil
+	if next(tokens) == nil then return true end
+	if tokens.Combat and who.combat then return true end
+	for item in pairs(who.items or {}) do
+		if tokens[item] then return true end
+	end
+	return false
+end
+
+function W:findPath(from, to, canPass)
 	local nav = self._nav
 	if #nav.nodes == 0 then
 		return nil
@@ -727,7 +862,16 @@ function W:findPath(from, to)
 		end
 		closed[cur] = true
 		for _, e in ipairs(nav.edges[cur]) do
-			if not closed[e.to] then
+			local open_ = true
+			if canPass and e.doors then
+				for _, gate in ipairs(e.doors) do
+					if not canPass(gate.door, gate.side) then
+						open_ = false
+						break
+					end
+				end
+			end
+			if open_ and not closed[e.to] then
 				local ng = g[cur] + e.w
 				if g[e.to] == nil or ng < g[e.to] then
 					g[e.to] = ng

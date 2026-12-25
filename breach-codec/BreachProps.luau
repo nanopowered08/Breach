@@ -881,6 +881,19 @@ function Sim:doorLockReason(door, side)
 	return nil
 end
 
+-- What bot path finding needs to know about a door, by its mission path.
+function Sim:doorState(path)
+	if not self._doorByPath then
+		self._doorByPath = {}
+		for _, p in ipairs(self.All) do
+			if p.Kind == "Door" then self._doorByPath[p.Path] = p end
+		end
+	end
+	local d = self._doorByPath[path]
+	if not d then return nil end
+	return { Open = d.Open == true, Unlocked = self:doorLockReason(d, "front") == nil or self:doorLockReason(d, "back") == nil, Broken = d.Broken == true }
+end
+
 function Sim:isLocked(door, side)
 	door = self:prop(door)
 	return self:doorLockReason(door, side or "front") == "locked"

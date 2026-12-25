@@ -207,6 +207,7 @@ function Sim:_make(key, spec, x, y, z, weaponClass, poolName)
 		attrs.CustomCombatData = spec.CustomCombatData
 	end
 	local bot = self.Bots:spawnAt(x, y, z, attrs, spec.Name or "Reinforcement")
+	if bot then bot.Combatant = true end
 	if not bot then
 		return nil
 	end

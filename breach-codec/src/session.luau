@@ -30,12 +30,30 @@ function Session.new(M, mission, world, setup, opts)
 	opts = opts or {}
 	local seed = opts.seed or 0
 	local logic = M.Logic.new(mission, { seed = seed, builtins = { Mission_Difficulty = opts.difficulty or 3 } })
-	local nav = M.Nav.new({ pathfinder = M.Nav.worldAdapter(world) })
-	local bots, why = M.Bots.new(mission, world, logic, nav, { seed = seed, params = opts.botParams })
+	local bots, props
+	local gate
+	if opts.doorAccess ~= false and M.World and M.World.doorAllows then
+		gate = function(agentId, recovering)
+			local bot = bots and bots:bot(agentId)
+			if not bot then return nil end
+			local items = {}
+			for _, it in ipairs(bot.Inv or {}) do items[it.Item or it.Name or ""] = true end
+			return function(door, side)
+				local state = props and props:doorState(door.Path)
+				return M.World.doorAllows(door, side, { items = items, combat = bot.Combatant == true, recovering = recovering,
+					open = state and state.Open, unlocked = state and state.Unlocked, broken = state and state.Broken })
+			end
+		end
+	end
+	local nav = M.Nav.new({ pathfinder = M.Nav.worldAdapter(world, gate) })
+	local why
+	bots, why = M.Bots.new(mission, world, logic, nav, { seed = seed, params = opts.botParams })
 	if not bots then
 		return nil, why
 	end
-	local props = M.Props.new(mission, world, logic)
+	props = M.Props.new(mission, world, logic)
+	-- M10: the network graph and hacks. The host says who is at which computer (S.Hacking:compromise) and what perks they have.
+	local hacking = M.Hacking and M.Hacking.new({ logic = logic, mission = mission }, { bandwidth = opts.bandwidth }) or nil
 	local players = M.Sight.propsPlayers(props)
 	local sight = M.Sight.new(world, bots, players, { blocked = function(...) return props:sightBlocked(...) end })
 	local tr = M.Trespass.new(world, setup, logic)
@@ -78,7 +96,7 @@ function Session.new(M, mission, world, setup, opts)
 	local hostage = M.Hostage.new(logic, { mission = mission, bots = bots, nav = nav, players = players, props = props, sight = sight, world = world, alert = alert, params = opts.hostageParams, altTriggers = opts.altTriggers })
 	local behavior = M.Behavior.new(logic, { mission = mission, bots = bots, nav = nav, alert = alert, players = players, params = opts.behaviorParams })
 	return setmetatable({
-		Logic = logic, Nav = nav, Bots = bots, Props = props, Sight = sight, Trespass = tr, Alert = alert, Combat = combat, Hostage = hostage, Behavior = behavior, CombatModel = model, Explosives = explosives, Spawner = spawner,
+		Logic = logic, Hacking = hacking, Nav = nav, Bots = bots, Props = props, Sight = sight, Trespass = tr, Alert = alert, Combat = combat, Hostage = hostage, Behavior = behavior, CombatModel = model, Explosives = explosives, Spawner = spawner,
 		Players = players, Time = 0, Log = {}, Trace = {},
 	}, Sim)
 end
@@ -120,6 +138,10 @@ function Sim:step(dt)
 	self.Trespass:step(dt)
 	self.Alert:step(dt)
 	collect(self, "Alert", self.Alert:drainEvents())
+	if self.Hacking then
+		self.Hacking:step(dt)
+		collect(self, "Hacking", self.Hacking:drainEvents())
+	end
 	if self.Spawner then
 		self.Spawner:step(dt) -- before combat: a reinforcement made this tick is told about the player and moves in the same tick
 		collect(self, "Spawner", self.Spawner:drainEvents())

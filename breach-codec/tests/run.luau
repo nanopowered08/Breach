@@ -616,6 +616,12 @@ require("./combat_tests")(check)
 -- M11.0: shuffle survey
 require("./shuffle_tests")(check)
 
+-- the engine's model of the map
+require("./scene_tests")(check)
+
+-- M10: hacking, and door access for bot paths
+require("./hacking_tests")(check)
+
 -- M9e: grenades and C4
 require("./explosives_tests")(check)
 

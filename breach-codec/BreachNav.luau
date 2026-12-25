@@ -332,7 +332,7 @@ function Sim:requestPath(ag, tx, ty, tz)
 	end
 	ag.RepathAt = self.Time
 	ag.PathRequests += 1
-	local pts = self.Pathfinder and self.Pathfinder({ X = ag.X, Y = ag.Y, Z = ag.Z }, { X = tx, Y = ty, Z = tz })
+	local pts = self.Pathfinder and self.Pathfinder({ X = ag.X, Y = ag.Y, Z = ag.Z }, { X = tx, Y = ty, Z = tz }, ag.Id)
 	if not pts or #pts == 0 then
 		ag.Path = nil
 		self:emit("PathFailed", ag, { X = tx, Z = tz })
@@ -744,9 +744,24 @@ end
 --------------------------------------------------------------------------------------------------- adapter for BreachWorld
 
 -- A pathfinder (and a walkable test) for a BreachWorld: A* over its navigation graph.
-function Nav.worldAdapter(world)
-	local function pathfinder(from, to)
-		local r = world:findPath(from, to)
+-- `gate(agentId, recovering)` (optional) returns the canPass(door, side) filter for that agent. When no permitted route exists
+-- the path is asked again as "recovering", which opens the doors flagged PathRecover [P: the real trigger is unknown].
+function Nav.worldAdapter(world, gate)
+	local function pathfinder(from, to, agentId)
+		local r
+		if gate then
+			local normal = gate(agentId, false)
+			r = world:findPath(from, to, normal) or world:findPath(from, to, gate(agentId, true))
+			if not r and normal then
+				-- a stranded bot is worse than a relaxed rule: only "Never" still holds [P]
+				r = world:findPath(from, to, function(door, side)
+					return not string.find(tostring(door.Attrs["PathReq" .. side] or ""), "Never", 1, true)
+				end)
+				if r then world.DoorOverrides = (world.DoorOverrides or 0) + 1 end
+			end
+		else
+			r = world:findPath(from, to)
+		end
 		return r and r.points or nil
 	end
 	return pathfinder
