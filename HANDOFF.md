@@ -1,5 +1,11 @@
 # BreachEngine HANDOFF (docs v0.34; local suite counts: shuffle 73, adapter core 78; the full 1656+ suite needs the local map data)
 
+## M12 update
+`BreachZstdCompress` is wired into the encoder (`opts.Compress`), `Encode.prepare` turns a Studio `MissionSetup` ModuleScript into the two
+StringValues the format stores, and the adapter option `ExportCode = true` writes the code to `ReplicatedStorage.BreachExport`. Deposit,
+Blacksite and The Project decompress byte for byte with libzstd; The Project differs in 70 of 778,279 raw bytes between the first and second
+encode (stable afterwards, field not identified). **Next: import an exported code into the real game.**
+
 ## Current state (docs v0.35, not yet run in Studio)
 Engine suite 1739, adapter core 63, loader 62, all offline. New: `BreachScene` (map model; the adapter only draws it), `BreachHacking` (M10),
 door access for bot paths, fixes for double doors, blast-door nav edges, `Link` node edges and the combat phase log. `tools/rbxm_to_lua.py`
@@ -11,7 +17,7 @@ many pieces. That is the next thing to fix.
 **To check in Studio:** double and blast doors, scalable props, Glass layer (newly drawn), tints.
 
 **Not done:** host input for hacking (nothing calls `S.Hacking` yet), `Suspicion` -> alert, passwords, Intel UI, shuffle movers, sniper and
-cover-fill spawners, encoder compression. Sections below are history.
+cover-fill spawners. Sections below are history.
 
 ## M11.1b the layout is applied (docs v0.34, PR "m11-1b-apply")
 `BreachShuffle.apply(mission, layout)` moves every node whose centre is inside a placed collection (position + yaw, nav `Path` tables too), in place, once; `Core.loadMission` runs layout + apply between the setup parse and `World.build` (adapter option `ApplyLayout = false` to skip; `info.Layout`, `info.LayoutStats`, `info.LayoutError`). Init prints `[Breach] layout applied: N nodes moved with M collections, K nav points`. **Ran in the owner's Studio through the MCP (branch loaded by pointing `BreachBootstrap` REF at it, restored to `main` afterwards)**: random seed 1209403025, `layout applied: 4662 nodes moved with 101 collections, 496 nav points`, no Breach errors, mission ready in 1.8 s, 24 bots, 7033 map parts. **Still to do by eye:** does it look laid out like the game (seed 416 too), and count `BotPathFailed` before/after (about 675 in 5 simulated minutes before; the adapter does not print it, so it needs a counter). **Open:** the 179 movers are not given targets of their own (only ride along); `CollectionEnabled`; `Index` correlation; the 2 collections with no target stay in place. Every rule is **[P]** except the tag logic.

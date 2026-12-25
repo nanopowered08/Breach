@@ -15,7 +15,7 @@
 	What is [verified] and what is not: decode(encode(tree)) equals the tree up to the format's own precision (floats keep 1/5183 of
 	their fractional part, colours and transparencies are 1/5183 steps, rotations are three Euler angles), and encode(decode(encode(t)))
 	== encode(t) exactly (a fixed point), both tested. The compressed layer is a standards-compliant Zstd frame made of STORED blocks
-	(no compression, 128 KiB window), which every Zstd decoder reads; a real game import of an encoded code has NOT been tried.
+	(no compression, 128 KiB window) unless opts.Compress is given; a real game import of an encoded code has NOT been tried.
 	Attribute number types are not kept by the decoded tree, so a whole number >= 0 is written as Int (or LongInt above 72^4), a
 	negative whole number as SignedInt and everything else as Float; the values read back the same.
 ]]
@@ -636,7 +636,8 @@ local function encode(mission, opts)
 	local raw, warnings = Encode.encodeStream(root, version)
 	local payload = raw
 	if version == 2 then
-		payload = Encode.base64Encode(Encode.zstdStore(raw))
+		-- opts.Compress(bytes) -> Zstd frame, e.g. require("./BreachZstdCompress").compress. Without it: stored blocks.
+		payload = Encode.base64Encode((opts.Compress or Encode.zstdStore)(raw))
 	end
 	local per = opts.MaxPieceLength
 	local chunks = {}
@@ -676,6 +677,78 @@ function Encode.encode(mission, opts)
 		return a, b
 	end
 	return nil, a
+end
+
+-------------------------------------------------------------------------------
+-- Studio tree -> exportable tree
+-------------------------------------------------------------------------------
+-- A mission as it sits in Studio (or an .rbxm) has a `MissionSetup` ModuleScript. The code format stores what the exporter
+-- makes of it instead: `StringMissionSetup` (the source, submodules as children) and `TableMissionSetup` (JSON).
+local function json(v)
+	local t = type(v)
+	if t == "boolean" then return tostring(v) end
+	if t == "number" then
+		if v ~= v or v == math.huge or v == -math.huge then return "null" end
+		return (v == floor(v) and math.abs(v) < 2 ^ 53) and string.format("%.0f", v) or string.format("%.17g", v)
+	end
+	if t == "string" then
+		return '"' .. (string.gsub(v, '[%z\1-\31\\"]', function(c)
+			return c == '"' and '\\"' or c == "\\" and "\\\\" or string.format("\\u%04x", byte(c))
+		end)) .. '"'
+	end
+	if t ~= "table" or v.Type == "Require" then return "null" end
+	if v.Type == "Color3" then return "null" end -- HttpService cannot encode a Color3 either
+	local n, count = #v, 0
+	for _ in pairs(v) do count = count + 1 end
+	local out = {}
+	if count == n then
+		for i = 1, n do out[i] = json(v[i]) end
+		return "[" .. concat(out, ",") .. "]"
+	end
+	local keys = {}
+	for k in pairs(v) do keys[#keys + 1] = tostring(k) end
+	table.sort(keys)
+	for i, k in ipairs(keys) do
+		local value = v[k]
+		if value == nil then value = v[tonumber(k)] end
+		out[i] = json(k) .. ":" .. json(value)
+	end
+	return "{" .. concat(out, ",") .. "}"
+end
+Encode.json = json
+
+-- `setup` is what BreachSetup.parse returned for the ModuleScript's source. Returns a new root; the input is not changed.
+-- Returns `root` itself when there is no MissionSetup ModuleScript (a decoded mission is already in the exported shape).
+function Encode.prepare(root, setup)
+	local module
+	for _, c in ipairs(root.Children) do
+		if c.Name == "MissionSetup" and c.ClassName == "ModuleScript" then module = c end
+	end
+	if not module then return root end
+	local copy = {}
+	for k, v in pairs(setup or {}) do copy[k] = v end
+	local colors = {}
+	for name, c in pairs(copy.Colors or {}) do
+		colors[name] = c.Type == "Color3" and { c.R / 255, c.G / 255, c.B / 255 } or c
+	end
+	copy.Colors = colors
+	local function value(name, text, children)
+		return { ClassName = "StringValue", Name = name, Value = text, Props = { Value = text }, Attrs = {}, Children = children or {} }
+	end
+	local extra = {}
+	for _, sm in ipairs(module.Children or {}) do
+		if sm.ClassName == "ModuleScript" then extra[#extra + 1] = value(sm.Name, sm.Props and sm.Props.Source or sm.Source or "") end
+	end
+	local children = {}
+	for _, c in ipairs(root.Children) do
+		if c ~= module and c.Name ~= "StringMissionSetup" and c.Name ~= "TableMissionSetup" then children[#children + 1] = c end
+	end
+	children[#children + 1] = value("TableMissionSetup", json(copy))
+	children[#children + 1] = value("StringMissionSetup", module.Props and module.Props.Source or module.Source or "", extra)
+	local out = {}
+	for k, v in pairs(root) do out[k] = v end
+	out.Children = children
+	return out
 end
 
 function Encode.encodeString(mission, opts)

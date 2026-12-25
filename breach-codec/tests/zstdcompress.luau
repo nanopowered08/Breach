@@ -3,7 +3,7 @@
 -- Run: luau tests/zstdcompress.luau
 
 local Zstd = require("../BreachZstd")
-local C = require("../Staged/BreachZstdCompress")
+local C = require("../BreachZstdCompress")
 
 local passed, failed = 0, 0
 local failures = {}

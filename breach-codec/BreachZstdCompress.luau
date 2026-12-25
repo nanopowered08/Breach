@@ -710,9 +710,6 @@ local function emitBlock(data: string, last: boolean): string
 
     local parsed = findSequences(data)
 
-    print("[DEBUG] input:", size)
-    print("[DEBUG] sequences:", #parsed.sequences)
-    print("[DEBUG] literals:", #parsed.literals)
 
     if #parsed.sequences > 0 then
         local compressed = emitCompressedBlock(parsed, last, size)

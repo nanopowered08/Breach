@@ -210,4 +210,16 @@ function Adapter:stats()
 	return { Time = self.Time, Frames = self.Frames, Events = self.Events, Bots = bots, Players = players, Alert = self.Alert }
 end
 
+-- M12: the loaded mission back into mission-code pieces, compressed. `decoded` is info.Decoded from loadMission; the tree is
+-- what is in memory now, so a shuffled layout is exported as shuffled. Every code is decoded again before it is returned.
+function Core.exportCode(M, decoded, opts)
+	opts = opts or {}
+	local pieces, info = M.Encode.encode(decoded.Root, { MapId = decoded.MapId, Compress = M.ZstdCompress.compress,
+		MaxPieceLength = opts.MaxPieceLength or 190000 })
+	if not pieces then return nil, info end
+	local back, err = M.Codec.decode(pieces, { zstdDecompress = M.Zstd.decompress })
+	if not back then return nil, "the exported code does not decode again: " .. tostring(err) end
+	return pieces, info
+end
+
 return Core

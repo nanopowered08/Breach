@@ -12,7 +12,9 @@ MATERIALS = {256: "Plastic", 272: "SmoothPlastic", 288: "Neon", 512: "Wood", 528
              800: "Slate", 816: "Concrete", 820: "Limestone", 832: "Granite", 836: "Pavement", 848: "Brick", 864: "Pebble",
              880: "Cobblestone", 896: "Rock", 912: "Sandstone", 1040: "CorrodedMetal", 1056: "DiamondPlate", 1072: "Foil",
              1088: "Metal", 1280: "Grass", 1284: "LeafyGrass", 1296: "Sand", 1312: "Fabric", 1328: "Snow", 1536: "Ice",
-             1568: "Glass", 1584: "ForceField"}
+             1568: "Glass", 1584: "ForceField",
+             1344: "Mud", 1360: "Ground", 1376: "Asphalt", 2304: "Cardboard", 2305: "Carpet", 2306: "CeramicTiles", 2307: "ClayRoofTiles", 2308: "RoofShingles",
+             2309: "Leather", 2310: "Plaster", 2311: "Rubber"}
 SHAPES = {0: "Ball", 1: "Block", 2: "Cylinder", 3: "Wedge", 4: "CornerWedge"}
 AXES = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (-1, 0, 0), (0, -1, 0), (0, 0, -1)]
 

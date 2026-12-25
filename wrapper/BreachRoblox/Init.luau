@@ -40,6 +40,8 @@ local M = {
 	Props = require("../../breach-codec/BreachProps"),
 	Sight = require("../../breach-codec/BreachSight"),
 	Scene = require("../../breach-codec/BreachScene"),
+	Encode = require("../../breach-codec/BreachEncode"),
+	ZstdCompress = require("../../breach-codec/BreachZstdCompress"),
 	Hacking = require("../../breach-codec/BreachHacking"),
 	Shuffle = require("../../breach-codec/BreachShuffle"),
 	Trespass = require("../../breach-codec/BreachTrespass"),
@@ -182,6 +184,27 @@ function Adapter.start(Breach, options)
 				end
 			end)
 			if not ok then print("[Breach] map render failed: " .. tostring(err)) end
+		end)
+	end
+
+	-- M12: options.ExportCode = true writes the mission code to ReplicatedStorage.BreachExport (one StringValue per piece).
+	if options.ExportCode then
+		task.spawn(function()
+			local pieces, why = Core.exportCode(M, info.Decoded)
+			if not pieces then
+				print("[Breach] export failed: " .. tostring(why))
+				return
+			end
+			local old = ReplicatedStorage:FindFirstChild("BreachExport")
+			if old then old:Destroy() end
+			local folder = Instance.new("Folder")
+			folder.Name = "BreachExport"
+			for i, piece in ipairs(pieces) do
+				local value = Instance.new("StringValue")
+				value.Name, value.Value, value.Parent = "Piece" .. i, piece, folder
+			end
+			folder.Parent = ReplicatedStorage
+			print(("[Breach] exported %d piece(s) to ReplicatedStorage.BreachExport"):format(#pieces))
 		end)
 	end
 

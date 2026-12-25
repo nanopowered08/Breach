@@ -16,7 +16,7 @@ requirements.
 | M10 hacking + intel | `BreachHacking` built (network, compromise, traversal, programs); no host input, no Intel UI, no passwords |
 | Scene model | `BreachScene`: the engine describes the map; the adapter only draws it. Not yet seen in Studio |
 | M11 randomisation | M11.0 and M11.1 (layout from the seed, applied) done; ran in Studio without errors, look not confirmed |
-| M12 encode + Standalone | Encoder done; real-game import untried, no real Zstd compression, no export wiring in the adapter |
+| M12 encode + Standalone | Encoder, compression (checked against libzstd) and `ExportCode` done; **real-game import still untried** |
 
 **Known gaps**
 - M9: no sniper or cover-fill spawners, `WaveStateVariable` semantics unknown, guards do not avoid their own grenades, no built-in player

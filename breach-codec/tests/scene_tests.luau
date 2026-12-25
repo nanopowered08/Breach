@@ -32,7 +32,7 @@ return function(check)
 		check("scene: a door reports two transforms and is flagged as a door", #s.Props == 1 and #s.Props[1].Transforms == 2 and s.Props[1].Door == true)
 	end
 
-	local s = Scene.build(mission({ Props = { part("DoorX", 0, 0, 0, { 5, 7, 1 }, { Color0 = "Red" }), part("Ghost", 0, 0, 0, { 1, 1, 1 }) } }), { library = lib, colors = { Red = { R = 1, G = 0, B = 0 } } })
+	local s = Scene.build(mission({ Props = { part("DoorX", 0, 0, 0, { 5, 7, 1 }, { Color0 = "Red" }), part("Ghost", 0, 0, 0, { 1, 1, 1 }) } }), { library = lib, colors = { Red = { Type = "Color3", R = 255, G = 0, B = 0 } } })
 	local red = false
 	for _, p in s.Parts do if p.Name == "Part0" then red = p.Color[1] == 1 and p.Color[2] == 0 end end
 	check("scene: Color0 tints the model's Part0 through the mission's colour table", red)

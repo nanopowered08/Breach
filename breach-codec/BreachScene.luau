@@ -64,6 +64,7 @@ end
 
 local function rgb(c, default)
 	if type(c) ~= "table" then return default end
+	if c.Type == "Color3" then return { c.R / 255, c.G / 255, c.B / 255 } end -- BreachSetup's colours are 0..255
 	return { c.R or c.r or c[1] or 0, c.G or c.g or c[2] or 0, c.B or c.b or c[3] or 0 }
 end
 
