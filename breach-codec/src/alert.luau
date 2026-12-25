@@ -531,6 +531,7 @@ function Sim:_startQuestion(bot, pl, rule)
 	end
 	if self:_raisesOnMinor(bot) then
 		self:raise(self.Params.MinorRaiseAmount, "MinorTrespass:" .. tostring(rule))
+		self:describe(pl.Id, "MinorTrespass", bot.Id) -- a guard that radios before asking says what you look like [R: owner]
 	end
 	self.Reaction[bot.Id] = { Kind = "Question", Phase = "Approach", Player = pl.Id, Rule = rule }
 	self.Bots:command(bot.Id, "Questioning", pl.X, pl.Y, pl.Z)
@@ -828,6 +829,9 @@ function Sim:step(dt)
 					self.Reaction[id] = nil
 					self.Bots:resume(id)
 					emit(self, r.Kind == "Leave" and "PlayerLeft" or "EscortFinished", { Bot = id, Player = r.Player })
+					if r.Kind == "Escort" and pl and not pl.Exited then
+						self:describe(pl.Id, "Escorted", id) -- walked out: the guard radios your description [R: owner]
+					end
 				elseif r.Timer <= 0 then
 					self.Reaction[id] = nil
 					self.Bots:resume(id)
