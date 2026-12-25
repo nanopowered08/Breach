@@ -652,7 +652,7 @@ function Sim:addAnomaly(kind, x, y, z, actorOrOpts)
 		actor = actorOrOpts.actor or actorOrOpts.player or actorOrOpts.Player
 		witnessed = actorOrOpts.witnessed
 	end
-	local witnessedPlayer
+	local witnessedPlayer, witnesses
 	if kind ~= "Body" and actor then
 		if witnessed == true then
 			witnessedPlayer = actor
@@ -660,12 +660,13 @@ function Sim:addAnomaly(kind, x, y, z, actorOrOpts)
 			for _, bot in ipairs(self.Bots and self.Bots:all() or {}) do
 				if not out(bot) and not bot.Flags.Hostage and self.Sight:canSeePoint(bot.Id, x, y, z) and self.Sight:canSee(bot.Id, actor) then
 					witnessedPlayer = actor
-					break
+					witnesses = witnesses or {}
+					witnesses[#witnesses + 1] = bot.Id
 				end
 			end
 		end
 	end
-	local a = { Kind = kind, X = x, Y = y, Z = z, Reported = false, Id = #self.AnomalyList + 1, WitnessedPlayer = witnessedPlayer }
+	local a = { Kind = kind, X = x, Y = y, Z = z, Reported = false, Id = #self.AnomalyList + 1, WitnessedPlayer = witnessedPlayer, Witnesses = witnesses }
 	self.AnomalyList[#self.AnomalyList + 1] = a
 	return a
 end
@@ -848,9 +849,25 @@ function Sim:step(dt)
 					local a = r.Anomaly
 					self.Reaction[id] = nil
 					a.Reported, a.Reporting = true, nil
-					emit(self, "AnomalyReported", { Bot = id, Anomaly = a.Kind, Player = a.WitnessedPlayer })
-					if a.WitnessedPlayer then
-						self:describe(a.WitnessedPlayer, "Anomaly:" .. a.Kind, id)
+					-- the description only goes out while somebody who SAW the player is still up to give it [R: owner].
+					-- No list means the host asserted `witnessed = true`: there is no bot to check.
+					local seenBy = a.WitnessedPlayer
+					if seenBy and a.Witnesses then
+						local up = false
+						for _, w in ipairs(a.Witnesses) do
+							local wb = self.Bots:bot(w)
+							if not out(wb) and not wb.Flags.Hostage then
+								up = true
+								break
+							end
+						end
+						if not up then
+							seenBy = nil
+						end
+					end
+					emit(self, "AnomalyReported", { Bot = id, Anomaly = a.Kind, Player = seenBy })
+					if seenBy then
+						self:describe(seenBy, "Anomaly:" .. a.Kind, id)
 					end
 					local def = ANOMALY[a.Kind]
 					self:raise(def.Amount, "Anomaly:" .. a.Kind, def.Min, def.Max)

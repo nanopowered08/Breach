@@ -385,6 +385,23 @@ return function(check)
 		check("anomaly: if the finder is killed before radioing, another bot can still report it", al:level() >= 1)
 	end
 
+	do -- the only witness is taken out before the report: a later finder has nothing to describe
+		local al, bots, pr, l, run = live({ { Class = "Emp", X = 20 }, { Class = "Emp", X = 20, Z = 3 } })
+		local witness, finder = bots:all()[1], bots:all()[2]
+		pr:move("p1", 30, 0, 0)
+		finder.Flags.Dead = true -- not there when it happens
+		local a = al:addAnomaly("BrokenCamera", 30, 0, 0, "p1")
+		check("describe: the witness is remembered", a.Witnesses ~= nil and #a.Witnesses == 1 and a.Witnesses[1] == witness.Id)
+		witness.Flags.Dead, finder.Flags.Dead = true, false
+		pr:move("p1", -200, 0, 0)
+		run(12)
+		local reported = {} -- the dead witness is a Body anomaly of its own: count the camera only
+		for _, e in kinds(al:drainEvents(), "AnomalyReported") do
+			if e.Anomaly == "BrokenCamera" then table.insert(reported, e) end
+		end
+		check("describe: the damage is still reported, but nobody is described", #reported == 1 and reported[1].Player == nil and not al:isDescribed("p1"), #reported)
+	end
+
 	do -- radio descriptions: body never describes; non-body only when witnessed
 		local al, bots, pr, l, run = live({ { Class = "Emp", X = 20 }, { Class = "Emp", X = 40, Z = 3 } })
 		pr:move("p1", 30, 0, 0)
