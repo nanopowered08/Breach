@@ -12,14 +12,16 @@
 	    alert:lockdown(reason)                      -- level 3
 	    alert:answer(botId, playerId, response)     -- reply to a guard's question: true/"bluff", "leave", or false/"fail"
 	    alert:stateName()   alert:setFighting(botId, on)   -- Calm / Normal / Alert / Lockdown (levels 0..3); Fighting is a deprecated flag, not a level
-	    alert:radioIn(botId, why)                   -- the bot radios where it stands; lockdown after RadioSeconds
+	    alert:radioIn(botId, why, playerId)         -- the bot radios where it stands; lockdown after RadioSeconds (optional playerId = described)
 	    alert:isBanned(playerId, rule)              -- a place the player was escorted out of: seen there again = lockdown
-	    alert:addAnomaly(kind, x, y, z) -> anomaly  -- kind = "Body" | "Radio" | "BrokenGlass" | "BrokenCamera"
+	    alert:isDescribed(playerId)  alert:described()  alert:describe(playerId, why, botId)   -- players described over the radio
+	    alert:addAnomaly(kind, x, y, z, actorOrOpts) -> anomaly  -- kind = "Body" | "Radio" | "BrokenGlass" | "BrokenCamera"
 	    alert:drainEvents()
 	    -- AlertRaised / AlertLowered {Level, Before, Reason}  (AlertLowerCondition, StandardRadioAlertReduction and map writes lower it)   (Reason "MapWrite" = the map set Mission_AlertLevel itself)
 	    --    AlarmRaised {Reason}   BotSay {Bot, Line, Text, Place}
-	    -- BotRadioStarted {Bot, Why}   BotRadioCancelled {Bot, Why, Reaction}   QuestionAsked {Bot, Player}   QuestionAnswered {Bot, Player, Success}
-	    -- QuestionTimedOut {Bot, Player}   AnomalyFound {Bot, Anomaly, Place}   AnomalyReported {Bot, Anomaly}
+	    -- BotRadioStarted {Bot, Why}   BotRadioCompleted {Bot, Player, Why, Rule, Armed}   BotRadioCancelled {Bot, Why, Reaction}
+	    -- PlayerDescribed {Bot, Player, Why}   QuestionAsked {Bot, Player}   QuestionAnswered {Bot, Player, Success}
+	    -- QuestionTimedOut {Bot, Player}   AnomalyFound {Bot, Anomaly, Place}   AnomalyReported {Bot, Anomaly, Player}
 
 	It writes the engine variables Mission_AlertLevel and Mission_AlarmRaised through logic:set, so the maps' own expressions see them.
 	The AlertRaiseCondition component (Amount, MinValue, MaxValue, Condition, Reason) raises the level on the RISING EDGE of its
@@ -117,7 +119,7 @@ function Alert.new(logic, opts)
 	local self = setmetatable({
 		Logic = logic, Mission = opts.mission, Bots = opts.bots, Sight = opts.sight, Trespass = opts.trespass, World = opts.world,
 		PlayersFn = opts.players, HidingSpots = opts.hidingSpots, SafePoint = opts.safePoint, PathLength = opts.pathLength, Fighting = {}, Banned = {}, Params = params, Piercing = piercing, Level = 0, Time = 0, Events = {}, Reaction = {}, Silenced = {},
-		AnomalyList = {}, SeenBodies = {}, Pierced = {}, Conditions = {}, Errors = {}, Alarm = false,
+		AnomalyList = {}, SeenBodies = {}, Pierced = {}, Conditions = {}, Errors = {}, Alarm = false, Described = {},
 	}, Sim)
 	if logic then
 		logic:set("Mission_AlertLevel", 0)
@@ -480,8 +482,33 @@ function Sim:fleeAndRadio(botId, playerId, why)
 	return true
 end
 
--- when an armed guard stops being a hostage: "radioing in before shooting" [R].
-function Sim:radioIn(botId, why)
+-- Players whose description has been broadcast over the radio (from a witnessed crime or armed sighting).
+function Sim:isDescribed(playerId)
+	return playerId ~= nil and self.Described[playerId] ~= nil
+end
+
+function Sim:described()
+	local copy = {}
+	for id, info in pairs(self.Described) do
+		copy[id] = { Why = info.Why, Bot = info.Bot, Time = info.Time }
+	end
+	return copy
+end
+
+function Sim:describe(playerId, why, botId)
+	if not playerId then
+		return false
+	end
+	local first = self.Described[playerId] == nil
+	self.Described[playerId] = { Why = why, Bot = botId, Time = self.Time }
+	if first then
+		emit(self, "PlayerDescribed", { Bot = botId, Player = playerId, Why = why })
+	end
+	return first
+end
+
+-- when an armed guard stops being a hostage: "radioing in before shooting" [R]. Optional playerId = described over the radio.
+function Sim:radioIn(botId, why, playerId)
 	local bot = self.Bots:bot(botId)
 	if out(bot) then
 		return false
@@ -489,7 +516,7 @@ function Sim:radioIn(botId, why)
 	if self.Reaction[botId] then
 		self:_cancel(botId, "superseded")
 	end
-	self.Reaction[botId] = { Kind = "Flee", Phase = "Radioing", Why = why, Timer = self.Params.RadioSeconds }
+	self.Reaction[botId] = { Kind = "Flee", Phase = "Radioing", Player = playerId, Why = why, Timer = self.Params.RadioSeconds }
 	self.Bots:hold(botId, "Radioing")
 	emit(self, "BotRadioStarted", { Bot = botId, Why = why, Hidden = false })
 	return true
@@ -614,11 +641,31 @@ end
 
 --------------------------------------------------------------------------------------------------- anomalies
 
-function Sim:addAnomaly(kind, x, y, z)
+function Sim:addAnomaly(kind, x, y, z, actorOrOpts)
 	if not ANOMALY[kind] then
 		return nil
 	end
-	local a = { Kind = kind, X = x, Y = y, Z = z, Reported = false, Id = #self.AnomalyList + 1 }
+	local actor, witnessed
+	if type(actorOrOpts) == "string" then
+		actor = actorOrOpts
+	elseif type(actorOrOpts) == "table" then
+		actor = actorOrOpts.actor or actorOrOpts.player or actorOrOpts.Player
+		witnessed = actorOrOpts.witnessed
+	end
+	local witnessedPlayer
+	if kind ~= "Body" and actor then
+		if witnessed == true then
+			witnessedPlayer = actor
+		elseif witnessed == nil and self.Sight then
+			for _, bot in ipairs(self.Bots and self.Bots:all() or {}) do
+				if not out(bot) and not bot.Flags.Hostage and self.Sight:canSeePoint(bot.Id, x, y, z) and self.Sight:canSee(bot.Id, actor) then
+					witnessedPlayer = actor
+					break
+				end
+			end
+		end
+	end
+	local a = { Kind = kind, X = x, Y = y, Z = z, Reported = false, Id = #self.AnomalyList + 1, WitnessedPlayer = witnessedPlayer }
 	self.AnomalyList[#self.AnomalyList + 1] = a
 	return a
 end
@@ -742,6 +789,10 @@ function Sim:step(dt)
 				end
 				if r.Timer <= 0 then
 					self.Reaction[id] = nil
+					emit(self, "BotRadioCompleted", { Bot = id, Player = r.Player, Why = r.Why, Rule = r.Rule, Armed = r.Armed })
+					if r.Player then
+						self:describe(r.Player, r.Why, id)
+					end
 					self:lockdown("Radio:" .. tostring(r.Why))
 					self.Bots:resume(id)
 				end
@@ -797,7 +848,10 @@ function Sim:step(dt)
 					local a = r.Anomaly
 					self.Reaction[id] = nil
 					a.Reported, a.Reporting = true, nil
-					emit(self, "AnomalyReported", { Bot = id, Anomaly = a.Kind })
+					emit(self, "AnomalyReported", { Bot = id, Anomaly = a.Kind, Player = a.WitnessedPlayer })
+					if a.WitnessedPlayer then
+						self:describe(a.WitnessedPlayer, "Anomaly:" .. a.Kind, id)
+					end
 					local def = ANOMALY[a.Kind]
 					self:raise(def.Amount, "Anomaly:" .. a.Kind, def.Min, def.Max)
 					self.Bots:resume(id)

@@ -385,6 +385,25 @@ return function(check)
 		check("anomaly: if the finder is killed before radioing, another bot can still report it", al:level() >= 1)
 	end
 
+	do -- radio descriptions: body never describes; non-body only when witnessed
+		local al, bots, pr, l, run = live({ { Class = "Emp", X = 20 }, { Class = "Emp", X = 40, Z = 3 } })
+		pr:move("p1", 30, 0, 0)
+		al:addAnomaly("BrokenCamera", 30, 0, 0, "p1") -- in view of bot 1 (sees both point and player)
+		run(8)
+		local evs = al:drainEvents()
+		check("describe: a witnessed broken camera describes the player", al:isDescribed("p1") and #kinds(evs, "PlayerDescribed") == 1 and kinds(evs, "AnomalyReported")[1].Player == "p1")
+		local al2, bots2, pr2, l2, run2 = live({ { Class = "Emp", X = 20 } })
+		pr2:move("p1", -50, 0, 0) -- behind the bot
+		al2:addAnomaly("BrokenCamera", 30, 0, 0, "p1")
+		run2(8)
+		check("describe: an unwitnessed broken camera does not describe the player", not al2:isDescribed("p1") and #kinds(al2:drainEvents(), "PlayerDescribed") == 0)
+		local al3, bots3, pr3, l3, run3 = live({ { Class = "Emp", X = 20 }, { Class = "Emp", X = 40, Z = 3 } })
+		pr3:move("p1", 30, 0, 0)
+		al3:addAnomaly("Body", 30, 0, 0, "p1") -- Body never describes anyone, even if actor is passed
+		run3(8)
+		check("describe: a Body anomaly never describes the player", al3:level() == 3 and not al3:isDescribed("p1"))
+	end
+
 	----------------------------------------------------------------------------------------------- hiding spots, states
 	do
 		local al, bots = live({ { Class = "Sec", X = 20 } })

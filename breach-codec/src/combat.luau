@@ -8,20 +8,28 @@
 	    local combat = Combat.new({ bots = bots, sight = sight, alert = alert, players = playersFn, setup = setup }, { enabled = true })
 	    combat:step(dt)                       -- after alert:step(dt)
 	    combat:phase()      -> "Off" | "Calm" | "Searching" | "Attacking"
+	    combat:isRecognized(playerId) -> bool   combat:recognized() -> { [playerId] = { Why, Bot, Time } }
+	    combat:recognize(playerId, why, botId) -> bool   -- marks a player as described/recognized as a threat
 	    combat:knows(botId) -> { Player, X, Y, Z, Age, Source } | nil        where the guard believes the player is
 	    combat:noise(kind, x, y, z, playerId) -> how many guards heard it     kind: "shot" | "door" | "footstep"
-	    combat:drainEvents()  PhaseChanged {Phase, Prev, Why}  WeaponSeen {Bot, Player}  GuardKnows {Bot, Player, X, Y, Z, Source}
-	                          GuardLostTrack {Bot, Player, Why}  NoiseHeard {Bot, Kind, X, Y, Z, Aware}
+	    combat:drainEvents()  PhaseChanged {Phase, Prev, Why}  WeaponSeen {Bot, Player}  PlayerRecognized {Player, Why, Bot}
+	                          GuardKnows {Bot, Player, X, Y, Z, Source}  GuardLostTrack {Bot, Player, Why}  NoiseHeard {Bot, Kind, X, Y, Z, Aware}
 
 	Phases [R: the plan, section 2]:
 	  * Calm        no lockdown yet.
 	  * Searching   the alert reached lockdown (level 3) but nobody knows who: guards NEVER know the player's position.
-	  * Attacking   a guard has SEEN A DRAWN WEAPON (the sight meter for that player reached 1). It never falls back by itself.
+	  * Attacking   a guard has SEEN A DRAWN WEAPON (the sight meter for that player reached 1) or a player's description landed over the radio
+	                (MajorTrespass, BannedReentry, FailedAnswer, EscortFailed, DisguisePierced, WeaponSeen, close HostageRetaliation, or a
+	                witnessed non-body anomaly). It never falls back by itself.
 	A guard that sees a drawn weapon while the level is below lockdown flees and radios at the same time [R: owner, Nov 2026]; the lockdown
-	lands when its call does. At lockdown the guards do not flee: they will fight (M9c, M9d).
+	and the player's description land when its call does (killing/subduing the witness first prevents both). At lockdown the guards do not flee:
+	they recognize that player immediately and fight (M9c, M9d).
+	Per-player recognition [R: owner]: guards only shoot and sight-track RECOGNIZED players (even when those players have no weapon drawn).
+	Unrecognized players are not shot, even if another player has already been recognized. Body anomalies, unwitnessed non-body anomalies,
+	minor trespass, far hostage retaliation, AlertRaiseCondition, MapWrite and alert:lockdown do not recognize anyone.
 
-	Awareness (Attacking only): a guard that sees a drawn weapon, or hears a noise within range, knows the player's position; it keeps
-	that for LoseTrackSeconds after it last saw a drawn weapon or heard something [P], then loses track.
+	Awareness (Attacking only): a guard that sees a drawn weapon (or sees a recognized player), or hears a noise within range, knows the player's
+	position; it keeps that for LoseTrackSeconds after it last saw them or heard something [P], then loses track.
 	Hearing range = MissionSetup.SoundTravelDistance x NoiseScale[kind] [P: the scales]. In Searching a noise is only reported (Aware = false).
 	M9a.1, CONCEALED weapons [P: the rules are guesses for the owner to tune]: a player whose weapon is `concealed` is noticed by
 	  * every DETECTOR guard (`deps.detector(bot)` returns its reaction; the data says which bots carry DetectConcealedWeapons), and
@@ -39,7 +47,7 @@
 	Event: GuardMoves {Bot, Mode, X, Y, Z}.
 
 	M9d, shooting, health and deaths (Attacking phase, lockdown landed, only guards the alert is not busy with):
-	  * A guard that SEES a player (and the player is not down) fires its weapon, one round at a time, RoundsPerSecond, hitscan. Every guard
+	  * A guard that SEES a RECOGNIZED player (and the player is not down) fires its weapon, even if they have no weapon drawn, one round at a time, RoundsPerSecond, hitscan. Every guard
 	    carries the S97 [R: owner]: 30 rounds per magazine. Damage is asymmetric [R: owner: "a few hits kill a guard, but a guard hardly hurts you"]:
 	    the weapon has ONE base damage (S97: 40 [P], so a placed guard of 120 HP dies in 3 hits of the player's own S97), and a guard's rounds are
 	    scaled by GuardDamageOutput (0.0125) x its class DamageOutput: 40 x 0.0125 = 0.5 HP per round, a whole magazine on a player = 15 HP [R: owner].
@@ -115,6 +123,15 @@ local function drawn(pl)
 	return pl.Weapon == "drawn" or (pl.Weapon == nil and pl.Armed == true)
 end
 
+local function sortedKeys(t)
+	local keys = {}
+	for k in pairs(t) do
+		keys[#keys + 1] = k
+	end
+	table.sort(keys)
+	return keys
+end
+
 local function emit(self, kind, fields)
 	fields.Kind = kind
 	fields.Time = self.Time
@@ -160,7 +177,7 @@ function Combat.new(deps, opts)
 	local enabled = opts.enabled == true or (type(setup) == "table" and setup.BreachLockdown == "TwoPhase")
 	return setmetatable({
 		Bots = deps.bots, Sight = deps.sight, Alert = deps.alert, PlayersFn = deps.players, Setup = setup,
-		Params = params, Phase = enabled and "Calm" or "Off", Knows = {}, Seen = {}, Events = {}, Time = 0,
+		Params = params, Phase = enabled and "Calm" or "Off", Knows = {}, Seen = {}, Recognized = {}, Events = {}, Time = 0,
 		Mode = {}, Goal = {}, Wait = {}, Investigate = {}, Conceal = {}, Pose = {}, Helper = {}, BotHelp = {},
 		Explosives = deps.explosives, GrenadeT = {}, C4Next = {},
 		SetStanceFn = deps.setStance, MovePlayerFn = deps.movePlayer, TrespassFn = deps.trespassStatus, SafePlaces = deps.safePlaces or {},
@@ -207,12 +224,54 @@ function Sim:_know(bot, pl, source)
 	end
 end
 
+function Sim:isRecognized(playerId)
+	return playerId ~= nil and self.Recognized[playerId] ~= nil
+end
+
+function Sim:recognized()
+	local copy = {}
+	for id, info in pairs(self.Recognized) do
+		copy[id] = { Why = info.Why, Bot = info.Bot, Time = info.Time }
+	end
+	return copy
+end
+
+function Sim:recognize(playerId, why, botId)
+	if self.Phase == "Off" or not playerId then
+		return false
+	end
+	local first = self.Recognized[playerId] == nil
+	self.Recognized[playerId] = { Why = why, Bot = botId, Time = self.Time }
+	if first then
+		emit(self, "PlayerRecognized", { Player = playerId, Why = why, Bot = botId })
+	end
+	if self.Alert:level() >= 3 then
+		self:_setPhase("Attacking", why or "PlayerRecognized")
+	end
+	return first
+end
+
+function Sim:_syncDescriptions()
+	if not (self.Alert and self.Alert.described) then
+		return
+	end
+	local desc = self.Alert:described()
+	for _, id in ipairs(sortedKeys(desc)) do
+		if not self.Recognized[id] then
+			local info = desc[id]
+			self:recognize(id, info and info.Why or "Radio", info and info.Bot or nil)
+		end
+	end
+end
+
 function Sim:_weaponSeen(bot, pl)
 	emit(self, "WeaponSeen", { Bot = bot.Id, Player = pl.Id })
 	self:_setPhase("Attacking", "WeaponSeen")
 	self:_know(bot, pl, "Sight")
 	if self.Alert:level() < 3 then
-		self.Alert:fleeAndRadio(bot.Id, pl.Id, "WeaponSeen") -- the lockdown lands with its call
+		self.Alert:fleeAndRadio(bot.Id, pl.Id, "WeaponSeen") -- the lockdown and description land with its call
+	else
+		self:recognize(pl.Id, "WeaponSeen", bot.Id)
 	end
 end
 
@@ -257,8 +316,13 @@ function Sim:step(dt)
 	if self.Phase == "Off" then
 		return
 	end
-	if self.Phase == "Calm" and self.Alert:level() >= 3 then
-		self:_setPhase("Searching", "Lockdown")
+	self:_syncDescriptions()
+	if self.Alert:level() >= 3 then
+		if self.Phase ~= "Attacking" and next(self.Recognized) then
+			self:_setPhase("Attacking", "PlayerRecognized")
+		elseif self.Phase == "Calm" then
+			self:_setPhase("Searching", "Lockdown")
+		end
 	end
 	local bots = self.Bots:all()
 	for _, pl in ipairs(self.PlayersFn()) do
@@ -281,6 +345,9 @@ function Sim:step(dt)
 				else
 					self.Seen[key] = nil -- holstered: the next time it is drawn is a new sighting
 					self.Conceal[key] = nil
+				end
+				if self.Phase == "Attacking" and not isDrawn and self:isRecognized(pl.Id) and self.Sight:canSee(bot.Id, pl.Id) then
+					self:_know(bot, pl, "Sight") -- recognized threat: keep tracking even with no weapon
 				end
 			end
 		end
@@ -488,15 +555,6 @@ function Sim:_dropHelper(playerId, why)
 		self.Bots:resume(h.Bot)
 	end
 	emit(self, "EscortAborted", { Bot = h.Bot, Player = playerId, Why = why })
-end
-
-local function sortedKeys(t)
-	local keys = {}
-	for k in pairs(t) do
-		keys[#keys + 1] = k
-	end
-	table.sort(keys)
-	return keys
 end
 
 function Sim:_nearestSafePlace(x, z)
@@ -719,7 +777,7 @@ function Sim:_shoot(bots, dt)
 			local target
 			for _, pl in ipairs(players) do
 				local key = id .. "|" .. pl.Id
-				if not self.Down[pl.Id] and self.Sight:canSee(id, pl.Id) then
+				if not self.Down[pl.Id] and self:isRecognized(pl.Id) and self.Sight:canSee(id, pl.Id) then
 					self.Exposure[key] = (self.Exposure[key] or 0) + dt
 					target = target or pl
 				else

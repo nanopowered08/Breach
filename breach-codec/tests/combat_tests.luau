@@ -533,14 +533,18 @@ return function(check)
 		check("shoot: healed above 0 they can be shot at again", count(combat:drainEvents(), "GuardFired") > 0)
 	end
 
-	do -- two players: the first goes down, the guard turns to the second
+	do -- two players: the first goes down, an unrecognized second player is left alone until recognized
 		local combat, al, bots, pr, run = armedFight({ params = SURE })
 		pr:addPlayer("p2", -8, 0, 0)
 		combat:setPlayerHealth("p1", 0)
 		combat:drainEvents()
 		run(1)
 		local evs = combat:drainEvents()
-		check("shoot: with the first player down, it shoots the second", count(evs, "GuardFired", function(e) return e.Player == "p2" end) > 0 and count(evs, "GuardFired", function(e) return e.Player == "p1" end) == 0)
+		check("shoot: with the first player down, an unrecognized second player is NOT shot", count(evs, "GuardFired", function(e) return e.Player == "p2" end) == 0 and count(evs, "GuardFired", function(e) return e.Player == "p1" end) == 0)
+		combat:recognize("p2", "MajorTrespass", botId(bots, 1))
+		run(1)
+		local evs2 = combat:drainEvents()
+		check("shoot: once the second player is recognized, the guard shoots them even unarmed", count(evs2, "GuardFired", function(e) return e.Player == "p2" end) > 0 and count(evs2, "GuardFired", function(e) return e.Player == "p1" end) == 0)
 	end
 
 	do -- when it does NOT shoot
@@ -739,6 +743,84 @@ return function(check)
 			return table.concat(t, "|")
 		end
 		check("grenade ai: the same seed throws at the same spots and times", trace() == trace() and trace() ~= "")
+	end
+
+	-------------------------------------------------------------------------------- per-player recognition (radio descriptions)
+	do -- weapon seen below lockdown: killed witness never describes; surviving witness describes p1 only
+		local cKill, alKill, botsKill, prKill, runKill = live({ { X = -20 }, { X = -100 } }, { params = SURE })
+		prKill:setWeapon("p1", "drawn")
+		runKill(2) -- only guard 1 sees it and starts fleeing and radioing
+		prKill:setWeapon("p1", "holstered")
+		local witness = botId(botsKill, 1)
+		check("recognize: weapon seen below lockdown starts a radio call before describing p1", alKill.Reaction[witness] ~= nil and not cKill:isRecognized("p1"))
+		botsKill:setFlag(witness, "Dead", true)
+		runKill(6)
+		check("recognize: killing the witness before the call lands prevents description", not alKill:isDescribed("p1") and not cKill:isRecognized("p1"))
+		alKill:lockdown("body")
+		prKill:move("p1", -90, 0, 0) -- in view of the surviving guard 2 (at -100, facing +X)
+		cKill:drainEvents()
+		runKill(1.5)
+		check("recognize: with no description, even in lockdown the surviving guard does NOT shoot unarmed p1", count(cKill:drainEvents(), "GuardFired") == 0)
+
+		local cOk, alOk, botsOk, prOk, runOk = live({ { X = -20 }, { X = -24 } }, { params = SURE })
+		prOk:addPlayer("p2", -12, 0, 1)
+		prOk:setWeapon("p1", "drawn")
+		runOk(6) -- call lands as Radio:WeaponSeen
+		prOk:setWeapon("p1", "holstered") -- p1 is now unarmed
+		cOk:drainEvents()
+		runOk(1.5)
+		local evs = cOk:drainEvents()
+		check("recognize: once the radio call lands, guards recognize and shoot p1 even after holstering", cOk:isRecognized("p1") and count(evs, "GuardFired", function(e) return e.Player == "p1" end) > 0)
+		check("recognize: ... and do NOT shoot unrecognized p2", not cOk:isRecognized("p2") and count(evs, "GuardFired", function(e) return e.Player == "p2" end) == 0)
+	end
+
+	do -- weapon seen in Searching: flips to Attacking, recognizes p1, still shoots p1 after holstering, ignores p2
+		local combat, al, bots, pr, run = live({ { X = -20 } }, { params = SURE })
+		pr:addPlayer("p2", -8, 0, 0)
+		al:lockdown("body")
+		run(0.2)
+		check("recognize: body lockdown starts Searching with nobody recognized", combat:phase() == "Searching" and not combat:isRecognized("p1") and not combat:isRecognized("p2"))
+		pr:setWeapon("p1", "drawn")
+		run(1.5)
+		check("recognize: weapon seen in Searching recognizes p1 and flips to Attacking", combat:phase() == "Attacking" and combat:isRecognized("p1") and not combat:isRecognized("p2"))
+		pr:setWeapon("p1", "holstered")
+		combat:drainEvents()
+		run(1)
+		local evs = combat:drainEvents()
+		check("recognize: after holstering, p1 is still shot and tracked by sight", count(evs, "GuardFired", function(e) return e.Player == "p1" end) > 0 and combat:knows(botId(bots, 1)) ~= nil)
+		check("recognize: unrecognized p2 is still ignored", count(evs, "GuardFired", function(e) return e.Player == "p2" end) == 0)
+	end
+
+	do -- radio descriptions from non-weapon lockdown paths
+		local combat, al, bots, pr, run = live({ { X = -20 } }, { params = SURE })
+		pr:addPlayer("p2", -8, 0, 0)
+		al:radioIn(botId(bots, 1), "MajorTrespass", "p1")
+		run(5)
+		local evs = combat:drainEvents()
+		check("recognize: MajorTrespass radio recognizes unarmed p1 and flips to Attacking", combat:phase() == "Attacking" and combat:isRecognized("p1") and count(evs, "PlayerRecognized", function(e) return e.Player == "p1" and e.Why == "MajorTrespass" end) == 1)
+		check("recognize: guards shoot described p1 even with no weapon, not p2", count(evs, "GuardFired", function(e) return e.Player == "p1" end) > 0 and count(evs, "GuardFired", function(e) return e.Player == "p2" end) == 0)
+
+		local cFar, alFar, botsFar, _, runFar = live({ { X = -20 } }, { params = SURE })
+		alFar:radioIn(botId(botsFar, 1), "HostageRetaliation", nil) -- too far away: no description
+		runFar(5)
+		check("recognize: HostageRetaliation without a description stays Searching and does not shoot", cFar:phase() == "Searching" and not cFar:isRecognized("p1") and count(cFar:drainEvents(), "GuardFired") == 0)
+
+		local cCam, alCam, botsCam, prCam, runCam = live({ { X = -20 } }, { params = SURE })
+		alCam:addAnomaly("BrokenCamera", -10, 0, 0, "p1") -- guard at -20 facing +X sees both camera and p1 at -10
+		runCam(8)
+		check("recognize: witnessed non-body anomaly recognizes p1 (level 1 stays Calm until lockdown)", cCam:isRecognized("p1") and alCam:level() == 1 and cCam:phase() == "Calm")
+		alCam:lockdown("test")
+		cCam:drainEvents()
+		runCam(1)
+		check("recognize: ... and once lockdown lands, guards jump to Attacking and shoot p1", cCam:phase() == "Attacking" and count(cCam:drainEvents(), "GuardFired", function(e) return e.Player == "p1" end) > 0)
+	end
+
+	do -- recognized() returns a copy
+		local combat = live({ { X = -20 } })
+		combat:recognize("p1", "BannedReentry", "b1")
+		local snap = combat:recognized()
+		snap.p1.Why = "tampered"
+		check("recognize: recognized() returns a defensive copy", combat:recognized().p1.Why == "BannedReentry")
 	end
 
 end

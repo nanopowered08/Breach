@@ -38,6 +38,7 @@ Hostage.Defaults = {
 	AimSecondsPerDifficulty = 0.5, -- [P]
 	FleeSeconds = 60, -- civilians [R: about a minute]
 	GuardRetaliateSeconds = 10, -- armed guards [R: "10 seconds at most"]: then they stop being hostages, radio in and fight back
+	DescribeRange = 25, -- studs: a retaliating guard closer than this can describe the player over the radio [P]
 	InteractRange = 10, -- follow distance 6 + margin 4 [P]
 	Loud = "Mission_AlarmRaised", -- the variable that means loud [O, see docs 8.3.1]
 }
@@ -262,12 +263,24 @@ function Sim:_armed(bot)
 end
 
 function Sim:_retaliate(botId)
+	local prev = self.H[botId]
+	local pl = prev and prev.Leader and self:_player(prev.Leader)
+	local described
+	if pl and not pl.Exited then
+		local bx, by, bz = self.Bots:position(botId)
+		if bx then
+			local d = math.sqrt((bx - pl.X) ^ 2 + (by - pl.Y) ^ 2 + (bz - pl.Z) ^ 2)
+			if d <= self.Params.DescribeRange then
+				described = pl.Id
+			end
+		end
+	end
 	self.H[botId] = { State = "Retaliating" }
 	self.Nav:stopFollow(botId)
 	self.Bots:setFlag(botId, "Hostage", false)
-	emit(self, "HostageRetaliating", { Bot = botId })
+	emit(self, "HostageRetaliating", { Bot = botId, Described = described ~= nil })
 	if self.Alert then
-		self.Alert:radioIn(botId, "HostageRetaliation") -- radio first, shoot after [R]
+		self.Alert:radioIn(botId, "HostageRetaliation", described) -- radio first, shoot after [R]; describe only if close enough [P]
 	else
 		self.Bots:resume(botId)
 	end
