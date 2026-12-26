@@ -33,8 +33,7 @@
 	Rules, from the Blacksite data [O] and the plan [P]: a collection asks for the tag in its own `ShuffleTarget` attribute; it is given ONE
 	target with that tag, never shared (every tag has more targets than collections there); which one comes from the seed (Fisher-Yates over
 	the tag's targets, tags in alphabetical order, collections in mission order: same seed, same layout). The collection ends up with its
-	FLOOR on the target's floor and its centre above the target's centre (the target is the floor footprint, e.g. 24x12x24 for a 32x28x32
-	collection) [P], turned by (target yaw - collection yaw) [P]; a collection with `ShuffleTargetRotation = n` is also turned by a random
+	CENTRE on the target's centre (the target may be smaller than the collection, e.g. 24x12x24 for a 32x28x32 one) [O], turned by (target yaw - collection yaw) [P]; a collection with `ShuffleTargetRotation = n` is also turned by a random
 	multiple of 360/n degrees [P: the meaning of n]. A collection whose tag has no target, or fewer targets than collections, is left
 	unplaced. `CollectionEnabled` (a variable expression) is not evaluated yet; movers are not moved yet.
 
@@ -754,11 +753,11 @@ function Shuffle.layout(mission, seed, opts)
 				if steps > 0 then
 					yaw += steps * (2 * math.pi / n)
 				end
-				local floorY = t.Position.Y - t.Size.Y / 2
 				result.Placements[#result.Placements + 1] = {
 					Collection = c.Id, Path = c.Path, Tag = tag, Target = t.Id, TargetPath = t.Path, Index = i, Steps = steps, Yaw = yaw,
 					From = { X = c.Position.X, Y = c.Position.Y, Z = c.Position.Z },
-					To = { X = t.Position.X, Y = floorY + c.Size.Y / 2, Z = t.Position.Z }, -- floor on floor, centre over the target's centre [P]
+					-- centre on centre, in all three axes [O: on the Blacksite a 28-tall area and its 12-tall target share their centre height]
+					To = { X = t.Position.X, Y = t.Position.Y, Z = t.Position.Z },
 					Size = { X = c.Size.X, Y = c.Size.Y, Z = c.Size.Z },
 				}
 				result.Stats.Placed += 1

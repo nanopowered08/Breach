@@ -127,10 +127,10 @@ return function(check)
 		for seed = 6, 40 do if sig(seed) ~= sig(5) then different = true break end end
 		check("layout: other seeds give other layouts", different)
 
-		-- geometry: floor on floor, turned by (target yaw - collection yaw)
+		-- geometry: centre on centre, turned by (target yaw - collection yaw)
 		local pB
 		for _, p in ipairs(lay.Placements) do if p.Tag == "B" then pB = p end end
-		check("layout: the collection's floor sits on the target's floor (target 12 high at y 6, collection 28 high: centre y 14)", pB ~= nil and math.abs(pB.To.Y - 14) < 1e-9 and pB.To.X == 2000 and pB.To.Z == 300)
+		check("layout: the collection's centre goes to the target's centre, whatever their heights (target 12 high at y 6, collection 28 high: centre y 6)", pB ~= nil and math.abs(pB.To.Y - 6) < 1e-9 and pB.To.X == 2000 and pB.To.Z == 300)
 		check("layout: ShuffleTargetRotation = 4 adds a whole number of quarter turns on top of the target's own yaw", pB ~= nil and pB.Steps >= 0 and pB.Steps <= 3 and math.abs(((pB.Yaw - math.pi / 2) / (math.pi / 2)) - pB.Steps) < 1e-9)
 		local seen = {}
 		for seed = 1, 60 do for _, p in ipairs(Shuffle.layout(mission(L), seed).Placements) do if p.Tag == "B" then seen[p.Steps] = true end end end
@@ -259,7 +259,7 @@ return function(check)
 		local chair = list[3].Props.CFrame
 		local ex, ey, ez = Shuffle.moved(p, 105, 3, 2)
 		check("apply: a prop inside the collection moves with it (same transform as Shuffle.moved)", near(chair.Position.X, ex) and near(chair.Position.Y, ey) and near(chair.Position.Z, ez))
-		check("apply: the collection lands floor on floor over the target", near(list[1].Props.CFrame.Position.X, 0) and near(list[1].Props.CFrame.Position.Z, 0) and near(list[1].Props.CFrame.Position.Y - 14, p.To.Y - 14) and near(p.To.Y - 14, 0), list[1].Props.CFrame.Position.Y)
+		check("apply: the collection lands centred on the target", near(list[1].Props.CFrame.Position.X, 0) and near(list[1].Props.CFrame.Position.Z, 0) and near(list[1].Props.CFrame.Position.Y, p.To.Y) and near(p.To.Y, list[2].Props.CFrame.Position.Y), list[1].Props.CFrame.Position.Y)
 		check("apply: its rotation is turned by the placement's yaw", angDiff(Shuffle.yawOf(chair.EulerXYZ), Shuffle.yawOf({ X = 0, Y = 0.5, Z = 0 }) + p.Yaw) < 1e-6)
 		check("apply: the distance from the collection centre is kept (rigid)", near(math.sqrt((chair.Position.X - list[1].Props.CFrame.Position.X) ^ 2 + (chair.Position.Z - list[1].Props.CFrame.Position.Z) ^ 2), math.sqrt(5 ^ 2 + 2 ^ 2)))
 		check("apply: the target, a prop outside, and an unplaced collection's contents do not move", list[2].Props.CFrame.Position.X == 0 and list[4].Props.CFrame.Position.X == 500 and list[8].Props.CFrame.Position.X == 302 and list[7].Props.CFrame.Position.X == 300)
