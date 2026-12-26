@@ -24,4 +24,26 @@ return function(check)
 	check("m12: a compressed code is smaller", packed ~= nil and #packed < #plain / 2)
 	local back = packed and Codec.decode(packed, { zstdDecompress = Zstd.decompress })
 	check("m12: and decodes back with its setup", back ~= nil and back.SetupSource == source and back.Setup.Colors.Red.R == 1, back and back.SetupSource)
+
+	local calls = 0
+	local function yield() calls += 1 end
+	local again = Codec.decode(packed, { zstdDecompress = function(b) return Zstd.decompress(b, nil, yield) end, yield = yield })
+	check("async: decoding with a yield gives the same mission and does yield", again ~= nil and #again.Root.Children == #back.Root.Children and calls >= 3, calls)
+	local co = coroutine.create(function()
+		return Codec.decode(packed, { zstdDecompress = function(b) return Zstd.decompress(b, nil, coroutine.yield) end, yield = coroutine.yield })
+	end)
+	local resumes, ok, result = 0, true, nil
+	while ok and coroutine.status(co) ~= "dead" do
+		ok, result = coroutine.resume(co)
+		resumes += 1
+	end
+	check("async: the decoder can really be suspended and resumed", ok and resumes > 1 and result ~= nil and result.SetupSource == source, resumes)
+	local now, waited = 0, 0
+	local Core = require("../../wrapper/BreachRoblox/Core")
+	local breathe = Core.frameBudget(function() waited += 1 end, function() return now end, 0.008)
+	breathe()
+	now = 0.009
+	breathe()
+	breathe()
+	check("async: the frame budget waits only once the budget is spent", waited == 1, waited)
 end

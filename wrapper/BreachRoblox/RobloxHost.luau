@@ -10,6 +10,7 @@
 	Sets Workspace attribute "BreachAlertLevel" (0..3) when the alert level changes.
 ]==]
 
+local Core = require("./Core")
 local Players = game:GetService("Players")
 local Debris = game:GetService("Debris")
 
@@ -287,6 +288,7 @@ local CLASSES = { Wedge = "WedgePart", CornerWedge = "CornerWedgePart" }
 -- options.ShowConditional. Yields every 250 parts. Returns how many parts were made.
 function Host:renderScene(scene, options)
 	options = options or {}
+	local breathe = Core.frameBudget(task.wait, os.clock, options.LoadBudget or 0.008)
 	local groups, count = {}, 0
 	for _, p in ipairs(scene.Parts) do
 		if p.Layer ~= "ConditionalGeometry" or options.ShowConditional then
@@ -322,7 +324,7 @@ function Host:renderScene(scene, options)
 			end
 			part.Parent = group
 			count += 1
-			if count % 250 == 0 then task.wait() end
+			breathe()
 		end
 	end
 	return count
@@ -331,6 +333,7 @@ end
 -- Clones real models from the prop library onto scene.Props (each transform is where the model's Base goes). Doors are drawn
 -- closed. Returns how many models were placed and a name -> count table of placeholders the library has no model for.
 function Host:renderModels(scene, library)
+	local breathe = Core.frameBudget(task.wait, os.clock, 0.008)
 	local group = Instance.new("Folder")
 	group.Name = "Props"
 	group.Parent = self.MapFolder
@@ -360,7 +363,7 @@ function Host:renderModels(scene, library)
 		elseif not prop.Custom then
 			missing[prop.Model] = (missing[prop.Model] or 0) + 1
 		end
-		if i % 50 == 0 then task.wait() end
+		breathe()
 	end
 	return placed, missing
 end

@@ -52,6 +52,17 @@ end
 local Adapter = {}
 Adapter.__index = Adapter
 
+-- A yield function that only waits once `budget` seconds of work have passed since the last wait.
+function Core.frameBudget(wait, clock, budget)
+	local since = clock()
+	return function()
+		if clock() - since >= budget then
+			wait()
+			since = clock()
+		end
+	end
+end
+
 ---------------------------------------------------------------------------------------------------------- loading
 -- Decode a mission code and build everything a session needs. Returns session, info  or  nil, "stage: message".
 -- M must hold: Codec, Zstd, Mission, Validator, World, Setup, Session, and the nine session layers (Logic, Nav, Bots, Props, Sight, Trespass, Alert, Hostage, Behavior).
@@ -66,11 +77,20 @@ function Core.loadMission(M, code, opts)
 		if a == nil then return nil, name .. ": " .. tostring(b or "returned nothing") end
 		return a, b
 	end
-	local decoded, err = stage("decode", M.Codec.decode, code, { zstdDecompress = M.Zstd and M.Zstd.decompress })
+	-- Asynchronous loading: opts.yield() is called often; it should only actually wait when this frame's time is used up.
+	local yield = opts.yield
+	local function breathe()
+		if yield then yield() end
+	end
+	local zstd = M.Zstd and M.Zstd.decompress
+	local decoded, err = stage("decode", M.Codec.decode, code, {
+		zstdDecompress = (zstd and yield) and function(bytes) return zstd(bytes, nil, yield) end or zstd, yield = yield })
 	if not decoded then return nil, err end
+	breathe()
 	local mission
 	mission, err = stage("build", M.Mission.build, decoded, { validator = M.Validator })
 	if not mission then return nil, err end
+	breathe()
 	local setup, setupErr = M.Setup.parse(decoded.SetupSource or "")
 	if not setup then return nil, "setup: " .. tostring(setupErr) end
 	-- M11.1b: the physical layout. Decided from the seed and applied to the mission's nodes BEFORE the world is built, so geometry, Meadow maps,
@@ -85,9 +105,11 @@ function Core.loadMission(M, code, opts)
 			layoutError = "layout: " .. tostring(l)
 		end
 	end
+	breathe()
 	local world
 	world, err = stage("world", M.World.build, mission)
 	if not world then return nil, err end
+	breathe()
 	local session, why = M.Session.new(M, mission, world, setup, {
 		seed = opts.seed or Core.Defaults.seed, difficulty = opts.difficulty or Core.Defaults.difficulty,
 		botParams = opts.botParams, alertParams = opts.alertParams, hostageParams = opts.hostageParams, behaviorParams = opts.behaviorParams,

@@ -664,7 +664,7 @@ end
 -------------------------------------------------------------------------------
 -- Frames
 -------------------------------------------------------------------------------
-local function decompress(data, maxOutput)
+local function decompress(data, maxOutput, yield)
 	maxOutput = maxOutput or DEFAULT_MAX_OUTPUT
 	local n = #data
 	local p = 1
@@ -734,6 +734,9 @@ local function decompress(data, maxOutput)
 		local frameStart = out.len
 		local st = { rep1 = 1, rep2 = 4, rep3 = 8 }
 		while true do
+			if yield then
+				yield() -- between blocks (at most 128 KiB each), so a host can spread the load over frames
+			end
 			local h0, h1, h2 = byte(data, p, p + 2)
 			if h2 == nil then
 				fail("truncated block header")
@@ -790,11 +793,11 @@ local function decompress(data, maxOutput)
 	return buffer.readstring(out.buf, 0, out.len)
 end
 
-function Zstd.decompress(data, maxOutput)
+function Zstd.decompress(data, maxOutput, yield)
 	if type(data) ~= "string" then
 		return nil, "BreachZstd: input must be a string"
 	end
-	local ok, res = pcall(decompress, data, maxOutput)
+	local ok, res = pcall(decompress, data, maxOutput, yield)
 	if ok then
 		return res
 	end

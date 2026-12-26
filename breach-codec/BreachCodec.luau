@@ -423,6 +423,13 @@ local function readInstance(r, colors, strings, depth, warnings)
 	if depth > r.maxDepth then
 		fail("instance tree deeper than " .. r.maxDepth)
 	end
+	if r.yield then
+		r.sinceYield = r.sinceYield + 1
+		if r.sinceYield >= 100 then
+			r.sinceYield = 0
+			r.yield() -- the host decides whether this frame's time is up
+		end
+	end
 	local typeId = num(r, 1)
 	if typeId == 1 then
 		return nil -- Nil: skipped class, no body, no children
@@ -1021,6 +1028,7 @@ end
 
 local function decodeStream(raw, version, host)
 	local r = newReader(raw, version, host and host.maxDepth)
+	r.yield, r.sinceYield = host and host.yield, 0
 	local warnings = {}
 	local colors = readColorMap(r)
 	local strings = readStringMap(r)

@@ -102,7 +102,8 @@ function Adapter.start(Breach, options)
 	end
 	print(("[Breach] seed %d (%s)"):format(seed, seedSource))
 	workspace:SetAttribute("BreachSeedInUse", seed)
-	local session, info = Core.loadMission(M, code, { seed = seed, difficulty = options.Difficulty, twoPhase = options.TwoPhase == true, applyLayout = options.ApplyLayout ~= false })
+	local session, info = Core.loadMission(M, code, { seed = seed, difficulty = options.Difficulty, twoPhase = options.TwoPhase == true, applyLayout = options.ApplyLayout ~= false,
+		yield = options.AsyncLoad ~= false and Core.frameBudget(task.wait, os.clock, options.LoadBudget or 0.008) or nil })
 	if not session then
 		warn("[Breach] could not load the mission: " .. tostring(info))
 		return nil, info
